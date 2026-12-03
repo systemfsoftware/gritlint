@@ -1,0 +1,1 @@
+github-dir/github-dir-yaml-only .github/scripts/gate.sh

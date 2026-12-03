@@ -39,6 +39,7 @@ These packs ship with the CLI:
 | `tsconfig-roles` | Every tsconfig file is one of a closed set of roles, `tsconfig.json` is a solution file whose references stay in its directory, and no config combines `DOM` with `node` or Worker types. |
 | `ts-extensions` | No tsconfig option allows a `.ts` extension in an import; with both off, `tsc` rejects a `.ts`, `.tsx`, `.mts` or `.cts` specifier in an `import`, `export ... from` or `import()` (TS5097). |
 | `npm-provenance` | Public npm packages publish with trusted publishing (OIDC) and provenance. |
+| `github-dir` | Every file under `.github/` is YAML; scripts and other files live elsewhere. |
 
 Each pack's README lists its rules and its parameters.
 
@@ -60,7 +61,7 @@ allow docs/plans/[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{4}-[a-z0-9]+(?:-[a-z0-9]+)*-pl
 ```
 ````
 
-The rest of each line is the regex. A pattern matches the whole relative path, written with `/` separators, so no `^` or `$` is needed. `scope` may appear once and is optional; `allow` may repeat. A path rule takes no `locate` key and does not export to Biome. Files the walk skips (gitignored, hidden, `node_modules`, the config's `ignore` globs) are not judged.
+The rest of each line is the regex. A pattern matches the whole relative path, written with `/` separators, so no `^` or `$` is needed. `scope` may appear once and is optional; `allow` may repeat. A path rule takes no `locate` key and does not export to Biome. A path rule judges hidden files too, such as those under `.github/`, though no `grit` rule reads them. Files the walk skips (gitignored, `.git/`, `node_modules`, the config's `ignore` globs) are not judged.
 
 ## Commands
 

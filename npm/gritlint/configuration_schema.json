@@ -22,6 +22,12 @@
           "required": [],
           "additionalProperties": false
         },
+        "github-dir": {
+          "type": "object",
+          "properties": {},
+          "required": [],
+          "additionalProperties": false
+        },
         "npm-provenance": {
           "type": "object",
           "properties": {

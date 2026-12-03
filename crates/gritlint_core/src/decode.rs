@@ -662,10 +662,14 @@ fn select_case_files(
         .filter(|file| file.path().starts_with(case_directory))
         .filter(|file| !skipped(file.path(), case_directory))
         .map(|file| -> Result<Option<CaseEntry>, GritlintError> {
-            match language_of(file.path()).or_else(Language::unparsed) {
-                None => Ok(None),
-                Some(language) => RelPath::from_root(case_directory, file.path())
-                    .map(|relative| {
+            RelPath::from_root(case_directory, file.path())
+                .map(|relative| {
+                    let parsed = if is_hidden(&relative) {
+                        None
+                    } else {
+                        language_of(file.path())
+                    };
+                    parsed.or_else(Language::unparsed).and_then(|language| {
                         let keep = !ignore.matches(relative.as_str());
                         keep.then(|| {
                             (
@@ -674,11 +678,11 @@ fn select_case_files(
                             )
                         })
                     })
-                    .map_err(|reason| GritlintError::RelPath {
-                        path: file.path().display().to_string(),
-                        reason,
-                    }),
-            }
+                })
+                .map_err(|reason| GritlintError::RelPath {
+                    path: file.path().display().to_string(),
+                    reason,
+                })
         })
         .collect::<Result<Vec<_>, _>>()?
         .into_iter()
@@ -694,7 +698,7 @@ fn skipped(path: &Path, case_directory: &Path) -> bool {
     path.strip_prefix(case_directory).is_ok_and(|relative| {
         relative.components().any(|component| {
             let text = component.as_os_str().to_string_lossy();
-            text.starts_with('.') || text == "node_modules"
+            text == ".git" || text == "node_modules"
         })
     })
 }
