@@ -1,14 +1,15 @@
 ---
 reasonCode: typecheck-not-build-mode
-nextAction: Make the reference-only root's `typecheck` script `tsc -b` or `tsc --build`.
-locate: `"typecheck": $script` where { $script <: not includes "tsc -b", $script <: not includes "tsc --build" }
+nextAction: Make the reference-only root's `typecheck` script `tsc -b`, `tsc --build`, `tsrs -b` or `tsrs --build`.
+locate: `"typecheck": $script` where { $script <: not includes "tsc -b", $script <: not includes "tsc --build", $script <: not includes "tsrs -b", $script <: not includes "tsrs --build" }
 ---
 
 # typecheck build mode: a reference-only root must be built
 
 A reference-only `tsconfig.json` root (`files: []` plus `references`) typechecks
 nothing by itself, so its sibling `package.json` `typecheck` script must run
-`tsc -b` or `tsc --build` to reach the referenced projects.
+`tsc -b` or `tsc --build` (or tsrs's `tsrs -b` / `tsrs --build`, the same build
+mode in the Rust compiler) to reach the referenced projects.
 
 Any other `tsc` invocation — `tsc --noEmit`, `tsc --noEmit --incremental`,
 `tsc -p tsconfig.test.json` — exits 0 on a tree that does not compile, because a
@@ -16,7 +17,7 @@ solution-style root owns no file and a non-build `tsc` never follows its
 references. The gate reports a clean typecheck on a broken tree, and the errors
 only surface when a consumer's build reaches the referenced project.
 
-Fix it by making the root's `typecheck` script `tsc -b` (or `tsc --build`), which
+Fix it by making the root's `typecheck` script `tsc -b` or `tsrs -b` (or the `--build` spelling), which
 reaches the referenced projects and reports their errors.
 
 ```grit
@@ -34,7 +35,9 @@ multifile {
       not contains `"typecheck": $_`,
       contains `"typecheck": $script` where {
         $script <: not includes "tsc -b",
-        $script <: not includes "tsc --build"
+        $script <: not includes "tsc --build",
+        $script <: not includes "tsrs -b",
+        $script <: not includes "tsrs --build"
       }
     }
   }
