@@ -53,7 +53,9 @@
         ];
       };
 
-      sandbox = { name = "gritlint"; cwdAccess = "ro"; };
+      # gritlint scans its working directory, so it refuses /, $HOME and unsafe paths on both
+      # paths instead of standing down into an empty directory and passing vacuously.
+      sandbox = { name = "gritlint"; cwdAccess = "ro"; cwdRequired = true; };
 
       gritlintFor = pkgs:
         let
