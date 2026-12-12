@@ -12,9 +12,13 @@
       url = "github:systemfsoftware/pnpm-release-management/3da32f4fa6f01af0a9a0cdab5cc8eb5d134b2de3";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    tool-sandbox = {
+      url = "github:systemfsoftware/tool-sandbox";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
-  outputs = { self, nixpkgs, rust-overlay, crane, pnpm-release-management }:
+  outputs = { self, nixpkgs, rust-overlay, crane, pnpm-release-management, tool-sandbox }:
     let
       lib = nixpkgs.lib;
       systems = [ "x86_64-linux" "aarch64-linux" ];
@@ -49,6 +53,10 @@
         ];
       };
 
+      # gritlint scans its working directory, so it refuses /, $HOME and unsafe paths on both
+      # paths instead of standing down into an empty directory and passing vacuously.
+      sandbox = { name = "gritlint"; cwdAccess = "ro"; cwdRequired = true; };
+
       gritlintFor = pkgs:
         let
           gritlint-unwrapped = pkgs.callPackage ./nix/gritlint.nix {
@@ -68,7 +76,7 @@
           };
           own = {
             inherit gritlint-unwrapped gritlint-binaries;
-            gritlint = pkgs.callPackage ./nix/gritlint-sandbox.nix { gritlint = gritlint-unwrapped; };
+            gritlint = tool-sandbox.lib.wrapSandboxed pkgs (sandbox // { binary = "${gritlint-unwrapped}/bin/gritlint"; });
           };
           workspace = pnpm-release-management.lib.mkPnpmWorkspacePackages {
             inherit pkgs;
@@ -95,32 +103,9 @@
         let
           system = pkgs.stdenv.hostPlatform.system;
           exported = self.packages.${system};
-          # Stands in for the CLI inside the exported wrapper and exits 1 naming
-          # every isolation the wrapper failed to give it.
-          escapeProbe = pkgs.writeShellScriptBin "gritlint" ''
-            escaped=0
-            if [ -e "$1" ]; then echo "read $1 outside the working directory"; escaped=1; fi
-            if { : > written; } 2>/dev/null; then echo "wrote the working directory"; escaped=1; fi
-            if [ -n "''${GRITLINT_PROBE_ENV-}" ]; then echo "kept the caller's environment"; escaped=1; fi
-            exit "$escaped"
-          '';
           gate = {
             # `nix flake check` evaluates packages without building them; a check builds it.
             gritlint = exported.gritlint;
-            # Consumers take `packages.<system>.gritlint` as the sandboxed CLI. The
-            # exported wrapper runs the probe from a working directory next to a
-            # file it must not see; rebinding the name to an unsandboxed build
-            # fails the `override`, and loosening the sandbox fails the probe.
-            gritlint-is-sandboxed = pkgs.runCommand "gritlint-is-sandboxed" { } ''
-              touch outside && mkdir work && cd work
-              if GRITLINT_PROBE_ENV=1 ${escapeProbe}/bin/gritlint "$NIX_BUILD_TOP/outside"; then
-                echo "the probe saw no escape without a sandbox, so it proves nothing" >&2
-                exit 1
-              fi
-              rm -f written
-              GRITLINT_PROBE_ENV=1 ${exported.gritlint.override { gritlint = escapeProbe; }}/bin/gritlint "$NIX_BUILD_TOP/outside"
-              touch $out
-            '';
             # `packages.<system>.gritlint-unwrapped` is the compiled CLI itself, not a wrapper.
             gritlint-unwrapped-is-plain = pkgs.runCommand "gritlint-unwrapped-is-plain" { } ''
               bin=${exported.gritlint-unwrapped}/bin/gritlint
@@ -158,7 +143,8 @@
               else null;
             gritlint = exported.gritlint-unwrapped;
             sandboxed = exported.gritlint;
-          };
+          }
+          // tool-sandbox.lib.mkSandboxChecks pkgs sandbox;
         in
         gate
         // lib.optionalAttrs (system == "x86_64-linux") {
