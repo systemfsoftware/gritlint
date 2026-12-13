@@ -235,6 +235,7 @@ pub fn parse_rule(
             language,
             Vec::new(),
             Vec::new(),
+            Vec::new(),
             guidance,
             None,
         )
@@ -246,6 +247,7 @@ pub fn parse_rule(
     })?;
     let targets = file_targets(&body);
     let path_branches = filename_path_branches(&body);
+    let multifile_parts = multifile_required_parts(&body);
 
     Ok(ParsedRule::assemble(
         id,
@@ -256,6 +258,7 @@ pub fn parse_rule(
         language,
         targets,
         path_branches,
+        multifile_parts,
         guidance,
         locate,
     ))
@@ -1012,11 +1015,12 @@ fn required_set(
         }
         return Some(required);
     }
-    where_conjunct_regexes(text, definitions, visiting)
+    where_conjunct_regexes(text, &["$filename"], definitions, visiting)
 }
 
 fn where_conjunct_regexes(
     text: &str,
+    variables: &[&str],
     definitions: &[(String, String)],
     visiting: &mut Vec<String>,
 ) -> Option<Vec<String>> {
@@ -1035,21 +1039,24 @@ fn where_conjunct_regexes(
     let conjuncts = split_top_commas(&inner)?;
     let mut required: Vec<String> = Vec::new();
     for conjunct in &conjuncts {
-        for pattern in filename_conjunct_regexes(conjunct, definitions, visiting)? {
-            if !required.contains(&pattern) {
-                required.push(pattern);
+        for variable in variables {
+            for pattern in conjunct_regexes_for(variable, conjunct, definitions, visiting)? {
+                if !required.contains(&pattern) {
+                    required.push(pattern);
+                }
             }
         }
     }
     Some(required)
 }
 
-fn filename_conjunct_regexes(
+fn conjunct_regexes_for(
+    variable: &str,
     conjunct: &str,
     definitions: &[(String, String)],
     visiting: &mut Vec<String>,
 ) -> Option<Vec<String>> {
-    let Some(rest) = conjunct.trim().strip_prefix("$filename") else {
+    let Some(rest) = conjunct.trim().strip_prefix(variable) else {
         return Some(Vec::new());
     };
     if rest.chars().next().is_some_and(is_identifier_continue) {
@@ -1096,6 +1103,91 @@ fn definition_required(
     let required = required_set(&body, definitions, visiting);
     visiting.pop();
     required
+}
+
+fn multifile_required_parts(body: &str) -> Vec<Vec<Regex>> {
+    let chars: Vec<char> = body.chars().collect();
+    let Some((definitions, main)) = pattern_definitions(&chars) else {
+        return Vec::new();
+    };
+    let Some(parts) = multifile_parts(&main) else {
+        return Vec::new();
+    };
+    let mut compiled: Vec<Vec<Regex>> = Vec::new();
+    for part in &parts {
+        let mut visiting: Vec<String> = Vec::new();
+        let Some(regexes) = part_required_regexes(part, &definitions, &mut visiting) else {
+            return Vec::new();
+        };
+        let mut compiled_part: Vec<Regex> = Vec::new();
+        for pattern in &regexes {
+            let Ok(regex) = Regex::new(pattern) else {
+                return Vec::new();
+            };
+            compiled_part.push(regex);
+        }
+        compiled.push(compiled_part);
+    }
+    compiled
+}
+
+fn multifile_parts(main: &str) -> Option<Vec<String>> {
+    let chars: Vec<char> = main.chars().collect();
+    let mut index = 0_usize;
+    while index < chars.len() {
+        if let Some((quote, start)) = string_start(&chars, index) {
+            index = quoted_end(&chars, start, quote)?;
+        } else if word_at(&chars, index, "multifile") {
+            let open = skip_whitespace(&chars, index + "multifile".len());
+            if chars.get(open) != Some(&'{') {
+                return None;
+            }
+            let close = matching_delimiter(&chars, open, '{', '}')?;
+            let inner: String = chars.get(open + 1..close)?.iter().collect();
+            return split_top_commas(&inner);
+        } else {
+            index += 1;
+        }
+    }
+    None
+}
+
+fn part_required_regexes(
+    part: &str,
+    definitions: &[(String, String)],
+    visiting: &mut Vec<String>,
+) -> Option<Vec<String>> {
+    let text = part.trim();
+    if word_at_start(text, "not") {
+        return Some(Vec::new());
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let mut index = 0_usize;
+    while word_at(&chars, index, "bubble") {
+        let open = skip_whitespace(&chars, index + "bubble".len());
+        if chars.get(open) != Some(&'(') {
+            return Some(Vec::new());
+        }
+        let close = matching_delimiter(&chars, open, '(', ')')?;
+        index = skip_whitespace(&chars, close + 1);
+    }
+    if !word_at(&chars, index, "file") {
+        return Some(Vec::new());
+    }
+    let mut variables: Vec<String> = vec!["$filename".to_owned()];
+    let open = skip_whitespace(&chars, index + "file".len());
+    if chars.get(open) == Some(&'(') {
+        let close = matching_delimiter(&chars, open, '(', ')')?;
+        let params: String = chars.get(open + 1..close)?.iter().collect();
+        if let Some(first) = params.split(',').next().map(str::trim)
+            && first.starts_with('$')
+            && params.contains(',')
+        {
+            variables.push(first.to_owned());
+        }
+    }
+    let refs: Vec<&str> = variables.iter().map(String::as_str).collect();
+    where_conjunct_regexes(text, &refs, definitions, visiting)
 }
 
 fn strip_language_line(fragment: &str) -> &str {
@@ -1385,5 +1477,33 @@ mod filename_path_tests {
         let body = "pattern both() { or { $filename where { $filename <: r\"common\", $filename <: r\"one\" }, $filename where { $filename <: r\"common\", $filename <: r\"two\" } } }\n\
             x() where { $filename <: both() }";
         assert_eq!(branches(body), vec![vec!["common".to_owned()]]);
+    }
+
+    #[test]
+    fn multifile_parts_carry_per_part_name_regexes() {
+        use super::multifile_required_parts;
+        let body = "language json\nmultifile {\n  bubble($dir) file($name, $body) where { $name <: r\"(.*/)tsconfig\\.json\"($dir), $body <: contains `\"x\"` },\n  bubble($dir) file($name, $body) where { $name <: r\"(.*/)package\\.json\"($d), $body <: contains `\"y\"` }\n}";
+        let parts: Vec<Vec<String>> = multifile_required_parts(body)
+            .iter()
+            .map(|part| part.iter().map(|regex| regex.as_str().to_owned()).collect())
+            .collect();
+        assert_eq!(
+            parts,
+            vec![
+                vec!["(.*/)tsconfig\\.json".to_owned()],
+                vec!["(.*/)package\\.json".to_owned()]
+            ]
+        );
+    }
+
+    #[test]
+    fn multifile_negated_part_has_no_requirement() {
+        use super::multifile_required_parts;
+        let body = "language json\nmultifile { file($name, $body) where { $name <: r\"a\\.json\" }, not file($name, $body) where { $name <: r\"b\\.json\" } }";
+        let parts: Vec<Vec<String>> = multifile_required_parts(body)
+            .iter()
+            .map(|part| part.iter().map(|regex| regex.as_str().to_owned()).collect())
+            .collect();
+        assert_eq!(parts, vec![vec!["a\\.json".to_owned()], Vec::new()]);
     }
 }

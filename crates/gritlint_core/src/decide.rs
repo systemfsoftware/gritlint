@@ -4,7 +4,9 @@ use crate::domain::{
     ParsedRule, Range, RelPath, RuleCount, RuleKind, RuleStep, ScanPlan, SelectedFile,
     SelectedFiles, Sources, Verdict,
 };
-use crate::engine::{DiagnosticKind, EngineDiagnostic, EngineMatch, EngineOutcome, InputFile};
+use crate::engine::{
+    DiagnosticKind, EngineDiagnostic, EngineMatch, EngineOutcome, InputFile, parse_diagnostics,
+};
 use crate::error::GritlintError;
 use rayon::prelude::*;
 use regex::Regex;
@@ -312,6 +314,45 @@ fn accepts_path(rule: &ParsedRule, path: &str) -> bool {
             .any(|branch| branch.iter().all(|regex| regex.is_match(path)))
 }
 
+fn directory_skipped(rule: &CompiledRule, directory: &DirectoryBatch) -> bool {
+    let parts = rule.rule().multifile_parts();
+    !parts.is_empty()
+        && parts.iter().any(|part| {
+            !part.is_empty()
+                && !directory.files().iter().any(|file| {
+                    part.iter()
+                        .all(|regex| regex.is_match(file.path().as_str()))
+                })
+        })
+}
+
+fn skipped_directory(
+    rule: &CompiledRule,
+    task: &Task<'_>,
+    directory: &DirectoryBatch,
+    sources: &Sources,
+) -> Result<TaskRun<'static>, GritlintError> {
+    let mut diagnostics: Vec<EngineDiagnostic> = Vec::new();
+    for file in directory.files() {
+        if task.reads(file) && load_candidate(rule, file.path().as_str()) {
+            let input = read_input(file, sources)?;
+            diagnostics.extend(parse_diagnostics(rule.rule().language().engine(), &input));
+        }
+    }
+    Ok(TaskRun {
+        findings: Vec::new(),
+        unlocated: None,
+        diagnostics,
+    })
+}
+
+fn load_candidate(rule: &CompiledRule, path: &str) -> bool {
+    rule.rule()
+        .multifile_parts()
+        .iter()
+        .any(|part| part.iter().all(|regex| regex.is_match(path)))
+}
+
 #[must_use]
 pub fn canonicalize(
     findings: Vec<Finding>,
@@ -452,6 +493,11 @@ fn run_task<'a>(task: &Task<'a>, sources: &Sources) -> Result<TaskRun<'a>, Gritl
             diagnostics: Vec::new(),
         });
     };
+    if let Task::Directory { directory, .. } = task
+        && directory_skipped(compiled, directory)
+    {
+        return skipped_directory(compiled, task, directory, sources);
+    }
     let outcome = if matches!(task, Task::Single { .. }) {
         let kept: Vec<SelectedFile> = task
             .files()
