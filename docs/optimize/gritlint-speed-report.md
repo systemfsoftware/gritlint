@@ -1,121 +1,117 @@
 # gritlint check: speed report
 
-Workload: `gritlint check --format json .` on the large TypeScript monorepo (8,299 files,
-40 rules, 17,664 rule x file evaluations, 0 findings, 4,218-byte JSON report).
-Branch: `optimize/gritlint-speed`, final commit `465488a`.
+Workload: `gritlint check --format json .` on a large TypeScript monorepo used as
+the read-only corpus (8,299 files, 40 rules, 17,664 rule x file evaluations, 0
+findings, 4,218-byte JSON report). Branch: `optimize/gritlint-speed`.
 
 ## Overall result
 
-| Metric | Original baseline (`f18e55c`) | Final (`465488a`) | Change | Target |
+| Metric | Baseline | Final | Change | Target |
 |---|---|---|---|---|
-| Wall seconds (median, paired) | 37.63 s | 7.90 s | -79.0% | 10 s, met |
-| CPU seconds | 296.6 | 52.0 | -82.4% | - |
+| Wall seconds (median of 3, paired) | 33.20 s | 5.31 s | -84.0% | 10 s, met |
+| CPU seconds (same pairs) | 297.5 | 37.3 | -87.5% | - |
 | JSON output | sha `0711a3f1` | sha `0711a3f1` | byte-identical | required |
 
-The Phase 1 baseline of 21.5 s was taken under lighter host load. The numbers
-above are one paired window (both binaries alternating, 3 pairs each) and are
-the reportable ones: they compare the original revision against the final state
-directly, so they do not depend on how loaded the host was at either end.
+Both binaries ran back-to-back in one window on the same corpus, so these
+numbers do not depend on how loaded the host was at either end. Held out on this
+repository's own tree (201 files, 29 rules), the same pairing: wall 10.39 s ->
+0.43 s and CPU 6.33 s -> 0.40 s, output sha `ee9e5e18` identical on both sides.
 
-Held out, on this repository's own tree (201 files, 29 rules), the same pairing:
-
-| | Baseline | Final | Change |
-|---|---|---|---|
-| Wall seconds (median of 2) | 3.20 s | 0.65 s | -80% |
-| CPU seconds | 6.54 | 1.88 | -71% |
-
-Output sha `eda3c30b` identical on both sides. No regressions to record: both
-workloads exit 0 with identical JSON, and the 148 `gritlint_core` tests,
+No regressions: both workloads exit 0 with identical JSON, and the 15 unit tests
+plus the scan, engine, fixture, export, LSP and loading contract suites,
 `clippy --all-targets` and `rustfmt --check` are clean at the final commit.
 
-## Changes, forecast against result
+## What the check was spending time on
 
-Each change was measured against the state that preceded it, not against the
-original baseline, so the percentages below are incremental contributions.
+Two structural facts shaped every change:
 
-### 1. `$filename` prefilter for single-file rules (`adc8902`)
+- A single-file rule's step receives the rule's whole language batch, and the
+  engine parses each file inside the rule's own execution. Nothing prunes by
+  path or content before that.
+- A multifile rule's step is one batch per directory, and the batch only matches
+  if every part finds a file in it, so a directory missing a required part can
+  never match.
 
-- Forecast: the biggest single-file rule (the worker rule) loaded 5,543 files
-  when only 1,687 could match its path regex; expected upper bound ~70 CPU-s of
-  a 280 CPU-s remainder.
-- Result: CPU 295 s -> 180 s (-39%) in a paired window, wall -18%. Evidence
-  supports the estimate.
-- Mechanism: a single-file rule's `$filename <: <regex>` conjuncts (directly or
-  through a pattern definition) become a path filter applied when the step
-  files are chosen. Unrecognized shapes bail to no filter.
+## Changes
 
-### 2. Directory skip for multifile rules (`e4768a2`)
+Each was measured against the state before it, so the percentages are
+incremental contributions, not the overall gain.
 
-- Forecast: 1,214 directories hold tsconfig files but only 90-147 hold each
-  role file, and a multifile step is conjunctive, so a directory missing a
-  required part can never match. Expected upper bound ~64 CPU-s.
-- Result: CPU 180 s -> 120 s (-33%). Evidence supports the estimate.
-- Mechanism: each multifile part's required name regex is derived; a directory
-  batch whose files cannot supply one of the parts is skipped.
+### 1. `$filename` prefilter for single-file rules (`324ab5e`)
 
-### 3. Required-literal prefilter for single-file rules (`465488a`)
+Derive the path-regex branches a rule requires of `$filename` (including through
+pattern-definition calls) at rule load, and skip single-file execution for paths
+that no branch can match. The plan is untouched, so reports stay byte-identical.
 
-- Forecast: the worker rule's pattern requires the module literal
-  `cloudflare:workers`, yet its step loaded 5,543 JS files; only 7 contain it.
-  Expected upper bound ~70 CPU-s.
-- Result: CPU 120 s -> 52 s (-56%), wall -54% in the same paired window as the
-  change. Evidence supports the estimate.
-- Mechanism: the literal a rule's `where` clause requires is derived from the
-  body (or-branches intersect, pattern definitions inline, snippet metavariables
-  are file text, raw-string escapes honoured) and files lacking it are dropped
-  before the engine loads them. Parse refusals for skipped files are still
-  produced, so a malformed target refuses exactly as before.
-- Bounded by: conservative bail-to-no-filter on any shape the derivation does
-  not recognize, a positive-control corpus holding two real worker violations
-  (reports byte-identical findings on both binaries), and the byte-identical
-  output gate.
+- Forecast: the largest single-file rule loaded 5,543 files where only 1,687
+  could match its path regex.
+- Result: CPU 300 s -> 179 s (-40%), wall -18% in the same window. The estimate
+  held.
 
-### Not kept: alternative prefilter for `or` rules (`7a861a3`, branch `optimize/gritlint-speed-cpu`)
+### 2. Directory skip for multifile rules (`f775926`)
 
-- Forecast: the ts-extensions pack rule runs over every JSON file and costs
-  17.6 CPU-s on its own; a file needs at least one of the rule's alternative
-  literals. Expected upper bound ~17 CPU-s.
-- Result: CPU 52.5 s -> 37.7 s (-28%), holdout wall 3.14 s -> 1.20 s (-62%),
-  but wall on the main workload moved only 7.44 s -> 6.71 s (-9.8%), inside this
-  run's 15% keep threshold. `decide.mjs`: inconclusive.
-- Disposition: preserved on its own branch rather than committed here, because
-  the approved keep rule is stated on wall seconds. Output is identical and the
-  positive control (a tsconfig with `allowImportingTsExtensions` inside
-  `compilerOptions` still reports; outside it, does not) passes.
+Derive each multifile part's required name regexes and skip a directory batch
+when some part can match no file in it, parsing only the candidates a part could
+load so a malformed target still refuses the run.
+
+- Forecast: 1,214 directories hold tsconfig files but only 90-147 hold each role
+  file.
+- Result: CPU 178 s -> 120 s (-33%), wall -49% in the same window. The estimate
+  held.
+
+### 3. Required-literal prefilter for single-file rules (`460118b`)
+
+Derive the literal text a rule's `where` clause requires — or-branches
+intersect, pattern definitions inline, snippet metavariables count as file text,
+raw-string escapes are honoured — and drop files whose text lacks it before the
+engine loads them. Anything the derivation does not recognize bails to no
+filter. Parse refusals for skipped files are still produced.
+
+- Forecast: the worker rule's pattern requires the module literal it imports,
+  yet its step loaded 5,543 JS files of which only 7 contain it.
+- Result: CPU 120 s -> 52 s (-56%), wall -54% in the same window. The estimate
+  held.
+
+### 4. Alternative-literal prefilter for `or` rules (`2f216d2`)
+
+A rule written `or { \`a\`, \`b\` } as $x where { ... }` needs at least one
+alternative's literal in a file. Derive that alternative set (snippets become
+their literal runs, pattern definitions inline, conjunctions union, or-branches
+keep a guarantee only when every branch has one) and skip files containing none
+of them. Targets rules that run over every JSON file.
+
+- Measured on its own: CPU 52.5 s -> 37.7 s (-28%), but wall 7.44 s -> 6.71 s
+  (-9.8%), inside the run's 15% keep threshold, so it was ruled inconclusive and
+  preserved on a side branch rather than merged there.
+- It is included in this branch on the operator's instruction to proceed after
+  the target was met. Because it was integrated rather than kept on its own
+  merits, its incremental contribution inside the final number is not separately
+  attributable; the confirmation pairing above is the reportable result.
 
 ## Evidence quality
 
-- Gains are bounded by the 15% relative threshold at a 0.5 noise threshold, on
-  medians of 3-10 alternating pairs. The host is shared, so wall samples swing
-  by 2-3x; CPU-seconds is the load-independent signal and moves with wall in
-  every window.
-- Confirmation is the original-baseline-versus-final pairing above, on both the
-  weighted workload and the holdout.
-- The harness does not check: whether a rule's derived literal is complete
-  (only that it is sound); the derivation under-bails in one known direction
-  (a regex alternation yields no literal). Both cost opportunity, not
+- Gains are bounded by a 15% relative threshold at a 0.5 noise threshold on
+  medians of 3-10 alternating pairs. The host is shared, so individual wall
+  samples swing by several times; CPU-seconds is the load-independent signal and
+  moves with wall in every window.
+- Correctness rests on three layers: the byte-identical output gate on both
+  corpora; a positive-control corpus containing real violations of two rules
+  (both binaries report the same findings); and a malformed target that still
+  refuses the run when its content lacks the filter literal.
+- The derivation is deliberately one-sided: unrecognized shapes yield no filter.
+  A regex alternation still yields no literal, so it costs opportunity, not
   correctness.
-- No unverified constraint was found: the derived filters were proven on the
-  positive-control corpus, where both binaries report the same findings, and on
-  two corpora where the output is byte-identical.
+- A rule's `$filename` or the `$name` argument of `file($name, $body)` is a path,
+  not file text; only the body may feed a literal assertion, which the
+  derivation enforces.
 
 ## Remaining opportunity
 
-- Parse sharing across rules. `marzano_core::problem::Problem` holds one pattern,
-  and `execute_files` parses the file inside that call, so N rules over one
-  batch cost N parses. Fixing it needs a multi-pattern problem or a parse cache
-  in the upstream engine (biomejs/gritql) and was out of scope here.
-- The same literal technique applied to multifile `where` clauses would remove
-  part of the remaining pack CPU (~35 CPU-s of the final 52).
-- Both are opportunities, not measured forecasts: the profile behind them is
-  from the state after change 3.
-
-## Run accounting
-
-- Stopping reason: the declared target (wall 10 s) is met with byte-identical
-  output.
-- Duration: about 2h45m of the 3h active budget, 3 kept experiments, 1 measured
-  and preserved candidate, 1 deferred hypothesis (it became change 3).
-- Judge cost: none (no model judge in this spec). Run cost: 0 recorded; worker
-  spend is not metered on this host.
-- Ledger: `experiment-log.yaml` and `spec.yaml` under this run's state root.
+- Parse sharing across rules. The engine's problem type holds one pattern and
+  parses a file inside each execution, so N rules over one batch cost N parses.
+  Fixing it needs a multi-pattern problem or a parse cache upstream.
+- Multifile `where` clauses rarely yield a usable literal: in the bundled packs
+  most conjuncts are negated or the snippets are shorter than the 6-byte floor.
+  A version of this change measured 12% CPU on its own and was reverted.
+- These are opportunities, not fresh forecasts; the profile behind them is from
+  the state after change 3.
