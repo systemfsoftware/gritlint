@@ -8,12 +8,14 @@ findings, 4,218-byte JSON report). Branch: `optimize/gritlint-speed`.
 
 | Metric | Baseline | Final | Change | Target |
 |---|---|---|---|---|
-| Wall seconds (median of 3, paired) | 33.20 s | 5.31 s | -84.0% | 10 s, met |
-| CPU seconds (same pairs) | 297.5 | 37.3 | -87.5% | - |
+| Wall seconds (median of 3, paired) | 42.46 s | 8.44 s | -80.1% | 10 s, met |
+| CPU seconds (same pairs) | 299.3 | 37.8 | -87.4% | - |
 | JSON output | sha `0711a3f1` | sha `0711a3f1` | byte-identical | required |
 
 Both binaries ran back-to-back in one window on the same corpus, so these
-numbers do not depend on how loaded the host was at either end. Held out on this
+numbers do not depend on how loaded the host was at either end. The window
+measured before the escape-accuracy fix (change 5) read 33.20 s -> 5.31 s for the
+same pair, so this table reflects the slower host load, not a regression. Held out on this
 repository's own tree (201 files, 29 rules), the same pairing: wall 10.39 s ->
 0.43 s and CPU 6.33 s -> 0.40 s, output sha `ee9e5e18` identical on both sides.
 
@@ -87,6 +89,14 @@ of them. Targets rules that run over every JSON file.
   the target was met. Because it was integrated rather than kept on its own
   merits, its incremental contribution inside the final number is not separately
   attributable; the confirmation pairing above is the reportable result.
+
+### 5. Escape accuracy in the literal derivation (`568aeda`)
+
+A regex escape stands for something other than its own letters (`\x41` is `A`),
+so a pattern containing a non-punctuation escape now derives no literal and its
+rule keeps filtering nothing. Without this, a file that matched only through an
+escaped code point was skipped and its finding lost. The lesson is recorded as
+`docs/solutions/logic-errors/regex-escape-payload-is-not-required-text.md`.
 
 ## Evidence quality
 
