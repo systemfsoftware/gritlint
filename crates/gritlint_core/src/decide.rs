@@ -338,22 +338,15 @@ fn single_file_outcome(
         .iter()
         .filter(|file| accepts_path(rule, file.path().as_str()))
         .collect();
-    let kept: Vec<SelectedFile> = candidates
-        .iter()
-        .filter(|file| {
+    let (accepted, rejected): (Vec<&SelectedFile>, Vec<&SelectedFile>) =
+        candidates.into_iter().partition(|file| {
             sources
                 .text(file.path())
                 .is_none_or(|text| requires_all(text, literals) && requires_one(text, any))
-        })
-        .map(|file| (*file).clone())
-        .collect();
-    let refused: Vec<EngineDiagnostic> = candidates
-        .iter()
-        .filter(|file| {
-            sources
-                .text(file.path())
-                .is_some_and(|text| !(requires_all(text, literals) && requires_one(text, any)))
-        })
+        });
+    let kept: Vec<SelectedFile> = accepted.into_iter().cloned().collect();
+    let refused: Vec<EngineDiagnostic> = rejected
+        .into_iter()
         .map(|file| {
             read_input(file, sources)
                 .map(|input| parse_diagnostics(rule.language().engine(), &input))

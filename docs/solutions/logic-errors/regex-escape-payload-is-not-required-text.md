@@ -2,7 +2,7 @@
 title: A regex escape is not the text it spells, so its payload cannot be a required literal
 date: 2026-12-13
 category: logic-errors
-module: gritlint
+module: gritlint_core
 problem_type: logic_error
 component: tooling
 symptoms:
@@ -27,7 +27,9 @@ went wrong is that a backslash escape contributes its own letters: it does not.
 punctuation escapes (`\.`, `\*`, `\(`) mean themselves.
 
 Reading `\x41bcdefgh` as the text `41bcdefgh` invents a requirement the rule
-never made. A file containing `Abcdefgh` matches; it lacks `41bcdefgh`; it is
+never made. The derivation lives in the `gritlint_core` crate, behind
+`ParsedRule::text_literals` and `ParsedRule::text_any`, which `decide` reads to
+choose a step's files. A file containing `Abcdefgh` matches; it lacks `41bcdefgh`; it is
 skipped; its finding disappears.
 
 ## Why the mistake stays silent
