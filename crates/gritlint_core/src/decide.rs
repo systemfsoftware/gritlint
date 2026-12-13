@@ -322,6 +322,7 @@ fn single_file_outcome(
 ) -> Result<EngineOutcome, GritlintError> {
     let rule = compiled.rule();
     let literals = rule.text_literals();
+    let any = rule.text_any();
     let mut kept: Vec<SelectedFile> = Vec::new();
     let mut refused: Vec<EngineDiagnostic> = Vec::new();
     for file in task.files() {
@@ -332,7 +333,9 @@ fn single_file_outcome(
             Some(text)
                 if literals
                     .iter()
-                    .all(|literal| text.contains(literal.as_str())) =>
+                    .all(|literal| text.contains(literal.as_str()))
+                    && (any.is_empty()
+                        || any.iter().any(|literal| text.contains(literal.as_str()))) =>
             {
                 kept.push(file.clone());
             }
