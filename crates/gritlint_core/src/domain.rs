@@ -551,8 +551,9 @@ pub struct ParsedRule {
     message: String,
     body: String,
     path: SourcePath,
-    language: Language,
     targets: Vec<Regex>,
+    path_branches: Vec<Vec<Regex>>,
+    language: Language,
     params: BTreeMap<ParamName, String>,
     guidance: Arc<Guidance>,
     locate: Option<String>,
@@ -569,6 +570,7 @@ impl ParsedRule {
         path: SourcePath,
         language: Language,
         targets: Vec<Regex>,
+        path_branches: Vec<Vec<Regex>>,
         guidance: Guidance,
         locate: Option<String>,
     ) -> Self {
@@ -580,6 +582,7 @@ impl ParsedRule {
             path,
             language,
             targets,
+            path_branches,
             params: BTreeMap::new(),
             guidance: Arc::new(guidance),
             locate,
@@ -620,6 +623,11 @@ impl ParsedRule {
     #[must_use]
     pub fn targets(&self) -> &[Regex] {
         &self.targets
+    }
+
+    #[must_use]
+    pub fn path_branches(&self) -> &[Vec<Regex>] {
+        &self.path_branches
     }
 
     #[must_use]

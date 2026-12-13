@@ -286,8 +286,15 @@ pub fn executions(plan: &ScanPlan, sources: &Sources) -> Result<Vec<Execution>, 
 }
 
 fn execution(task: &Task<'_>, sources: &Sources) -> Result<Execution, GritlintError> {
-    let files = task
-        .files()
+    execution_files(task, task.files(), sources)
+}
+
+fn execution_files(
+    task: &Task<'_>,
+    files: &[SelectedFile],
+    sources: &Sources,
+) -> Result<Execution, GritlintError> {
+    let files = files
         .iter()
         .map(|file| input_file(task, file, sources).map(|input| (input, task.reads(file))))
         .collect::<Result<Vec<_>, _>>()?;
@@ -295,6 +302,14 @@ fn execution(task: &Task<'_>, sources: &Sources) -> Result<Execution, GritlintEr
         task.rule().rule().language().engine(),
         files,
     ))
+}
+
+fn accepts_path(rule: &ParsedRule, path: &str) -> bool {
+    let branches = rule.path_branches();
+    branches.is_empty()
+        || branches
+            .iter()
+            .any(|branch| branch.iter().all(|regex| regex.is_match(path)))
 }
 
 #[must_use]
@@ -437,7 +452,17 @@ fn run_task<'a>(task: &Task<'a>, sources: &Sources) -> Result<TaskRun<'a>, Gritl
             diagnostics: Vec::new(),
         });
     };
-    let outcome = engine.execute(execution(task, sources)?.into_files());
+    let outcome = if matches!(task, Task::Single { .. }) {
+        let kept: Vec<SelectedFile> = task
+            .files()
+            .iter()
+            .filter(|file| accepts_path(compiled.rule(), file.path().as_str()))
+            .cloned()
+            .collect();
+        engine.execute(execution_files(task, &kept, sources)?.into_files())
+    } else {
+        engine.execute(execution(task, sources)?.into_files())
+    };
     match task {
         Task::Single { .. } => Ok(TaskRun {
             findings: outcome
