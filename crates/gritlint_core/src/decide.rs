@@ -306,6 +306,16 @@ fn execution_files(
     ))
 }
 
+fn requires_all(text: &str, literals: &[String]) -> bool {
+    literals
+        .iter()
+        .all(|literal| text.contains(literal.as_str()))
+}
+
+fn requires_one(text: &str, any: &[String]) -> bool {
+    any.is_empty() || any.iter().any(|literal| text.contains(literal.as_str()))
+}
+
 fn accepts_path(rule: &ParsedRule, path: &str) -> bool {
     let branches = rule.path_branches();
     branches.is_empty()
@@ -323,29 +333,35 @@ fn single_file_outcome(
     let rule = compiled.rule();
     let literals = rule.text_literals();
     let any = rule.text_any();
-    let mut kept: Vec<SelectedFile> = Vec::new();
-    let mut refused: Vec<EngineDiagnostic> = Vec::new();
-    for file in task.files() {
-        if !accepts_path(rule, file.path().as_str()) {
-            continue;
-        }
-        match sources.text(file.path()) {
-            Some(text)
-                if literals
-                    .iter()
-                    .all(|literal| text.contains(literal.as_str()))
-                    && (any.is_empty()
-                        || any.iter().any(|literal| text.contains(literal.as_str()))) =>
-            {
-                kept.push(file.clone());
-            }
-            Some(_) => refused.extend(parse_diagnostics(
-                rule.language().engine(),
-                &read_input(file, sources)?,
-            )),
-            None => kept.push(file.clone()),
-        }
-    }
+    let candidates: Vec<&SelectedFile> = task
+        .files()
+        .iter()
+        .filter(|file| accepts_path(rule, file.path().as_str()))
+        .collect();
+    let kept: Vec<SelectedFile> = candidates
+        .iter()
+        .filter(|file| {
+            sources
+                .text(file.path())
+                .is_none_or(|text| requires_all(text, literals) && requires_one(text, any))
+        })
+        .map(|file| (*file).clone())
+        .collect();
+    let refused: Vec<EngineDiagnostic> = candidates
+        .iter()
+        .filter(|file| {
+            sources
+                .text(file.path())
+                .is_some_and(|text| !(requires_all(text, literals) && requires_one(text, any)))
+        })
+        .map(|file| {
+            read_input(file, sources)
+                .map(|input| parse_diagnostics(rule.language().engine(), &input))
+        })
+        .collect::<Result<Vec<Vec<EngineDiagnostic>>, GritlintError>>()?
+        .into_iter()
+        .flatten()
+        .collect();
     let mut outcome = engine.execute(execution_files(task, &kept, sources)?.into_files());
     outcome.diagnostics.extend(refused);
     Ok(outcome)
@@ -369,13 +385,18 @@ fn skipped_directory(
     directory: &DirectoryBatch,
     sources: &Sources,
 ) -> Result<TaskRun<'static>, GritlintError> {
-    let mut diagnostics: Vec<EngineDiagnostic> = Vec::new();
-    for file in directory.files() {
-        if task.reads(file) && load_candidate(rule, file.path().as_str()) {
-            let input = read_input(file, sources)?;
-            diagnostics.extend(parse_diagnostics(rule.rule().language().engine(), &input));
-        }
-    }
+    let diagnostics: Vec<EngineDiagnostic> = directory
+        .files()
+        .iter()
+        .filter(|file| task.reads(file) && load_candidate(rule, file.path().as_str()))
+        .map(|file| {
+            read_input(file, sources)
+                .map(|input| parse_diagnostics(rule.rule().language().engine(), &input))
+        })
+        .collect::<Result<Vec<Vec<EngineDiagnostic>>, GritlintError>>()?
+        .into_iter()
+        .flatten()
+        .collect();
     Ok(TaskRun {
         findings: Vec::new(),
         unlocated: None,

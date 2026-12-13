@@ -1504,11 +1504,10 @@ fn regex_literals(pattern: &str) -> Vec<String> {
                         run.push(character);
                         index += 2;
                     }
-                    Some(_) => {
-                        push_run(&mut run, &mut runs);
-                        index += 2;
-                    }
-                    None => return Vec::new(),
+                    // `\d`, `\w`, `\s`, `\b` and every other letter escape stand for
+                    // something other than themselves (`\x41` is "A"), so the pattern
+                    // guarantees no text at this position: no literal is derivable.
+                    Some(_) | None => return Vec::new(),
                 }
             }
             Some('+' | '.') => {
@@ -2058,6 +2057,7 @@ fn is_identifier_continue(character: char) -> bool {
 #[cfg(test)]
 mod filename_path_tests {
     use super::filename_path_branches;
+    use super::regex_literals;
     use super::text_any_literals;
 
     fn branches(body: &str) -> Vec<Vec<String>> {
@@ -2210,6 +2210,13 @@ mod filename_path_tests {
         assert_eq!(text_literals(body), Vec::<String>::new());
         let body = "a() where { $program <: contains r\"alpha|beta\" }";
         assert_eq!(text_literals(body), Vec::<String>::new());
+    }
+
+    #[test]
+    fn letter_escapes_derive_no_literal() {
+        for pattern in ["\\x41bcdefgh", "\\u0041bcdefgh", "\\pLbcdefg", "\\nbcdefgh"] {
+            assert_eq!(regex_literals(pattern), Vec::<String>::new(), "{pattern}");
+        }
     }
 
     #[test]
