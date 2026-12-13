@@ -237,6 +237,7 @@ pub fn parse_rule(
             Vec::new(),
             Vec::new(),
             Vec::new(),
+            Vec::new(),
             guidance,
             None,
         )
@@ -250,6 +251,7 @@ pub fn parse_rule(
     let path_branches = filename_path_branches(&body);
     let multifile_parts = multifile_required_parts(&body);
     let text_literals = text_literals(&body);
+    let text_any = text_any_literals(&body);
 
     Ok(ParsedRule::assemble(
         id,
@@ -262,6 +264,7 @@ pub fn parse_rule(
         path_branches,
         multifile_parts,
         text_literals,
+        text_any,
         guidance,
         locate,
     ))
@@ -1593,6 +1596,255 @@ fn union(sets: impl Iterator<Item = Vec<String>>) -> Vec<String> {
     required
 }
 
+fn text_any_literals(body: &str) -> Vec<String> {
+    let chars: Vec<char> = body.chars().collect();
+    let Some((definitions, main)) = pattern_definitions(&chars) else {
+        return Vec::new();
+    };
+    let mut visiting: Vec<String> = Vec::new();
+    fragment_any(&main, &definitions, &mut visiting).unwrap_or_default()
+}
+
+fn fragment_any(
+    fragment: &str,
+    definitions: &[(String, String)],
+    visiting: &mut Vec<String>,
+) -> Option<Vec<String>> {
+    let text = strip_language_line(fragment).trim();
+    if word_at_start(text, "multifile") {
+        return None;
+    }
+    if word_at_start(text, "or")
+        && let Some(parts) = or_and_parts(text, "or")
+    {
+        let mut any: Vec<String> = Vec::new();
+        for part in &parts {
+            for literal in fragment_any(part, definitions, visiting)? {
+                remember(&mut any, literal);
+            }
+        }
+        return (!any.is_empty()).then_some(any);
+    }
+    if word_at_start(text, "and")
+        && let Some(parts) = or_and_parts(text, "and")
+    {
+        let mut any: Vec<String> = Vec::new();
+        for part in &parts {
+            if let Some(part_any) = fragment_any(part, definitions, visiting) {
+                for literal in part_any {
+                    remember(&mut any, literal);
+                }
+            }
+        }
+        return (!any.is_empty()).then_some(any);
+    }
+    where_any(text, definitions, visiting)
+}
+
+fn where_any(
+    text: &str,
+    definitions: &[(String, String)],
+    visiting: &mut Vec<String>,
+) -> Option<Vec<String>> {
+    let chars: Vec<char> = text.chars().collect();
+    let OuterWhere::Found(where_index) = outer_where(&chars) else {
+        return bare_any(text, definitions, visiting);
+    };
+    let mut any: Vec<String> = Vec::new();
+    let pattern = as_prefix(text).map_or_else(
+        || text.get(..where_index).unwrap_or(""),
+        |(prefix, _)| prefix,
+    );
+    if !pattern.trim().is_empty()
+        && let Some(pattern_any) = fragment_any(pattern, definitions, visiting)
+    {
+        for literal in pattern_any {
+            remember(&mut any, literal);
+        }
+    }
+    let index = skip_whitespace(&chars, where_index + "where".len());
+    if chars.get(index) == Some(&'{')
+        && let Some(close) = matching_delimiter(&chars, index, '{', '}')
+        && let Some(inner) = chars
+            .get(index + 1..close)
+            .map(|slice| slice.iter().collect::<String>())
+        && let Some(conjuncts) = split_top_commas(&inner)
+    {
+        let bound = bound_node_variables(text);
+        for conjunct in &conjuncts {
+            if let Some(conjunct_any) = conjunct_any(conjunct, &bound, definitions, visiting) {
+                for literal in conjunct_any {
+                    remember(&mut any, literal);
+                }
+            }
+        }
+    }
+    (!any.is_empty()).then_some(any)
+}
+
+fn bare_any(
+    text: &str,
+    definitions: &[(String, String)],
+    visiting: &mut Vec<String>,
+) -> Option<Vec<String>> {
+    if text.starts_with('`') {
+        return snippet_any(text);
+    }
+    if let Some(rest) = text.strip_prefix("contains") {
+        return contained_any(rest, definitions, visiting);
+    }
+    let chars: Vec<char> = text.chars().collect();
+    if let Some((name, next)) = read_identifier(&chars, 0)
+        && chars.get(skip_whitespace(&chars, next)) == Some(&'(')
+    {
+        return definition_any(&name, definitions, visiting);
+    }
+    node_regex_any(text, &[])
+}
+
+fn contained_any(
+    rest: &str,
+    definitions: &[(String, String)],
+    visiting: &mut Vec<String>,
+) -> Option<Vec<String>> {
+    let rest = rest.trim_start();
+    if rest.starts_with('`') {
+        return snippet_any(rest);
+    }
+    let chars: Vec<char> = rest.chars().collect();
+    let (name, next) = read_identifier(&chars, 0)?;
+    if chars.get(skip_whitespace(&chars, next)) != Some(&'(') {
+        return None;
+    }
+    definition_any(&name, definitions, visiting)
+}
+
+fn definition_any(
+    name: &str,
+    definitions: &[(String, String)],
+    visiting: &mut Vec<String>,
+) -> Option<Vec<String>> {
+    let body = definitions
+        .iter()
+        .find(|(known, _)| known == name)
+        .map(|(_, body)| body.clone())?;
+    if visiting.iter().any(|known| known == name) {
+        return None;
+    }
+    visiting.push(name.to_owned());
+    let any = fragment_any(&body, definitions, visiting);
+    visiting.pop();
+    any
+}
+
+fn conjunct_any(
+    conjunct: &str,
+    bound: &[String],
+    definitions: &[(String, String)],
+    visiting: &mut Vec<String>,
+) -> Option<Vec<String>> {
+    let text = conjunct.trim();
+    if word_at_start(text, "not") {
+        return None;
+    }
+    let Some(rest) = text.strip_prefix("$program").and_then(|rest| {
+        if rest.chars().next().is_some_and(is_identifier_continue) {
+            None
+        } else {
+            rest.trim_start().strip_prefix("<:")
+        }
+    }) else {
+        return node_regex_any(text, bound);
+    };
+    let rest = rest.trim_start();
+    if !word_at_start(rest, "contains") {
+        return None;
+    }
+    contained_any(
+        rest.get("contains".len()..).unwrap_or(""),
+        definitions,
+        visiting,
+    )
+}
+
+fn node_regex_any(text: &str, bound: &[String]) -> Option<Vec<String>> {
+    let rest = text.trim().strip_prefix('$')?;
+    let chars: Vec<char> = rest.chars().collect();
+    let (name, next) = read_identifier(&chars, 0)?;
+    let variable = format!("${name}");
+    if !bound.iter().any(|known| known == &variable) {
+        return None;
+    }
+    let rest: String = chars.get(next..).unwrap_or(&[]).iter().collect();
+    let rest = rest.trim_start().strip_prefix("<:")?.trim_start();
+    if word_at_start(rest, "not") {
+        return None;
+    }
+    let RawRegex::Literal(pattern) = raw_regex_literal(rest) else {
+        return None;
+    };
+    let runs = regex_literals(&pattern);
+    (!runs.is_empty()).then_some(runs)
+}
+
+fn snippet_any(text: &str) -> Option<Vec<String>> {
+    let chars: Vec<char> = text.chars().collect();
+    let Some(('`', start)) = string_start(&chars, 0) else {
+        return None;
+    };
+    let end = quoted_end(&chars, start, '`')?;
+    let inner: String = chars
+        .get(start + 1..end.saturating_sub(1))?
+        .iter()
+        .collect();
+    let runs = snippet_runs(&inner);
+    (!runs.is_empty()).then_some(runs)
+}
+
+fn snippet_runs(snippet: &str) -> Vec<String> {
+    let chars: Vec<char> = snippet.chars().collect();
+    let mut runs: Vec<String> = Vec::new();
+    let mut run = String::new();
+    let mut index = 0_usize;
+    while index < chars.len() {
+        if let Some((_, next)) = metavariable_at(&chars, index) {
+            push_run(&mut run, &mut runs);
+            index = next;
+            continue;
+        }
+        if let Some(ch) = chars.get(index) {
+            run.push(*ch);
+        }
+        index += 1;
+    }
+    push_run(&mut run, &mut runs);
+    runs.retain(|run| run.len() >= MIN_LITERAL);
+    runs
+}
+
+fn as_prefix(text: &str) -> Option<(&str, &str)> {
+    let mut depth = 0_usize;
+    let mut byte = 0_usize;
+    for ch in text.chars() {
+        if ch.is_whitespace() && depth == 0 {
+            let rest = text.get(byte..)?;
+            let mut tokens = rest.split_whitespace();
+            if tokens.next() == Some("as")
+                && tokens.next().is_some_and(|name| name.starts_with('$'))
+            {
+                return Some((text.get(..byte)?.trim_end(), rest));
+            }
+        }
+        match ch {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        byte += ch.len_utf8();
+    }
+    None
+}
+
 fn or_and_parts(text: &str, keyword: &str) -> Option<Vec<String>> {
     let chars: Vec<char> = text.chars().collect();
     let index = skip_whitespace(&chars, keyword.chars().count());
@@ -1806,6 +2058,7 @@ fn is_identifier_continue(character: char) -> bool {
 #[cfg(test)]
 mod filename_path_tests {
     use super::filename_path_branches;
+    use super::text_any_literals;
 
     fn branches(body: &str) -> Vec<Vec<String>> {
         filename_path_branches(body)
@@ -1897,6 +2150,43 @@ mod filename_path_tests {
             .map(|part| part.iter().map(|regex| regex.as_str().to_owned()).collect())
             .collect();
         assert_eq!(parts, vec![vec!["a\\.json".to_owned()], Vec::new()]);
+    }
+
+    #[test]
+    fn or_branches_contribute_any_one_literal() {
+        let body = "language json\n\nor {\n  `\"allowImportingTsExtensions\": true`,\n  `\"rewriteRelativeImportExtensions\": true`\n} as $option where {\n  $option <: within `\"compilerOptions\": $_`\n}\n";
+        assert_eq!(
+            text_any_literals(body),
+            vec![
+                "\"allowImportingTsExtensions\": true".to_owned(),
+                "\"rewriteRelativeImportExtensions\": true".to_owned()
+            ]
+        );
+    }
+
+    #[test]
+    fn conjunctions_union_what_each_side_guarantees() {
+        let body = "language js\n\nor {\n  `const a = 1;`,\n  `const b = 2;`\n} where {\n  $program <: contains `export default`\n}\n";
+        let any = text_any_literals(body);
+        assert!(any.contains(&"const a = 1;".to_owned()));
+        assert!(any.contains(&"const b = 2;".to_owned()));
+        assert!(any.contains(&"export default".to_owned()));
+    }
+
+    #[test]
+    fn an_unconstrained_or_branch_removes_the_guarantee() {
+        let body = "language js\n\nor {\n  `const a = 1;`,\n  $x <: r\"export default\"\n}\n";
+        assert_eq!(text_any_literals(body), Vec::<String>::new());
+    }
+
+    #[test]
+    fn definition_calls_carry_their_literals_into_the_any_set() {
+        let body = "language js\n\npattern entry() {\n  or {\n    `import { WorkerEntrypoint }`,\n    `import * as cf`\n  }\n}\n\ncontains entry()\n";
+        let any = text_any_literals(body);
+        assert!(
+            any.iter()
+                .any(|literal| literal.contains("WorkerEntrypoint"))
+        );
     }
 
     #[test]
