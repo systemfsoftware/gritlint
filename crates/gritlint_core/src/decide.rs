@@ -314,6 +314,40 @@ fn accepts_path(rule: &ParsedRule, path: &str) -> bool {
             .any(|branch| branch.iter().all(|regex| regex.is_match(path)))
 }
 
+fn single_file_outcome(
+    compiled: &CompiledRule,
+    task: &Task<'_>,
+    engine: &crate::engine::Compiled,
+    sources: &Sources,
+) -> Result<EngineOutcome, GritlintError> {
+    let rule = compiled.rule();
+    let literals = rule.text_literals();
+    let mut kept: Vec<SelectedFile> = Vec::new();
+    let mut refused: Vec<EngineDiagnostic> = Vec::new();
+    for file in task.files() {
+        if !accepts_path(rule, file.path().as_str()) {
+            continue;
+        }
+        match sources.text(file.path()) {
+            Some(text)
+                if literals
+                    .iter()
+                    .all(|literal| text.contains(literal.as_str())) =>
+            {
+                kept.push(file.clone());
+            }
+            Some(_) => refused.extend(parse_diagnostics(
+                rule.language().engine(),
+                &read_input(file, sources)?,
+            )),
+            None => kept.push(file.clone()),
+        }
+    }
+    let mut outcome = engine.execute(execution_files(task, &kept, sources)?.into_files());
+    outcome.diagnostics.extend(refused);
+    Ok(outcome)
+}
+
 fn directory_skipped(rule: &CompiledRule, directory: &DirectoryBatch) -> bool {
     let parts = rule.rule().multifile_parts();
     !parts.is_empty()
@@ -499,13 +533,7 @@ fn run_task<'a>(task: &Task<'a>, sources: &Sources) -> Result<TaskRun<'a>, Gritl
         return skipped_directory(compiled, task, directory, sources);
     }
     let outcome = if matches!(task, Task::Single { .. }) {
-        let kept: Vec<SelectedFile> = task
-            .files()
-            .iter()
-            .filter(|file| accepts_path(compiled.rule(), file.path().as_str()))
-            .cloned()
-            .collect();
-        engine.execute(execution_files(task, &kept, sources)?.into_files())
+        single_file_outcome(compiled, task, engine, sources)?
     } else {
         engine.execute(execution(task, sources)?.into_files())
     };

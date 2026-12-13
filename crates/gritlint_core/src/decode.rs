@@ -236,6 +236,7 @@ pub fn parse_rule(
             Vec::new(),
             Vec::new(),
             Vec::new(),
+            Vec::new(),
             guidance,
             None,
         )
@@ -248,6 +249,7 @@ pub fn parse_rule(
     let targets = file_targets(&body);
     let path_branches = filename_path_branches(&body);
     let multifile_parts = multifile_required_parts(&body);
+    let text_literals = text_literals(&body);
 
     Ok(ParsedRule::assemble(
         id,
@@ -259,6 +261,7 @@ pub fn parse_rule(
         targets,
         path_branches,
         multifile_parts,
+        text_literals,
         guidance,
         locate,
     ))
@@ -1201,6 +1204,395 @@ fn strip_language_line(fragment: &str) -> &str {
     trimmed
 }
 
+fn text_literals(body: &str) -> Vec<String> {
+    let chars: Vec<char> = body.chars().collect();
+    let Some((definitions, main)) = pattern_definitions(&chars) else {
+        return Vec::new();
+    };
+    let mut visiting: Vec<String> = Vec::new();
+    fragment_literals(&main, &definitions, &mut visiting)
+}
+
+fn fragment_literals(
+    fragment: &str,
+    definitions: &[(String, String)],
+    visiting: &mut Vec<String>,
+) -> Vec<String> {
+    let text = strip_language_line(fragment).trim();
+    if word_at_start(text, "multifile") {
+        return Vec::new();
+    }
+    if word_at_start(text, "or") {
+        let Some(parts) = or_and_parts(text, "or") else {
+            return Vec::new();
+        };
+        return intersect(
+            parts
+                .iter()
+                .map(|part| fragment_literals(part, definitions, visiting)),
+        );
+    }
+    if word_at_start(text, "and") {
+        let Some(parts) = or_and_parts(text, "and") else {
+            return Vec::new();
+        };
+        return union(
+            parts
+                .iter()
+                .map(|part| fragment_literals(part, definitions, visiting)),
+        );
+    }
+    where_literals(text, definitions, visiting)
+}
+
+fn where_literals(
+    text: &str,
+    definitions: &[(String, String)],
+    visiting: &mut Vec<String>,
+) -> Vec<String> {
+    let chars: Vec<char> = text.chars().collect();
+    let where_index = match outer_where(&chars) {
+        OuterWhere::Found(index) => index,
+        OuterWhere::Absent | OuterWhere::Malformed => return Vec::new(),
+    };
+    let index = skip_whitespace(&chars, where_index + "where".len());
+    if chars.get(index) != Some(&'{') {
+        return Vec::new();
+    }
+    let Some(close) = matching_delimiter(&chars, index, '{', '}') else {
+        return Vec::new();
+    };
+    let Some(inner): Option<String> = chars
+        .get(index + 1..close)
+        .map(|slice| slice.iter().collect())
+    else {
+        return Vec::new();
+    };
+    let Some(conjuncts) = split_top_commas(&inner) else {
+        return Vec::new();
+    };
+    let bound = bound_node_variables(text);
+    let mut required: Vec<String> = Vec::new();
+    for conjunct in &conjuncts {
+        for literal in conjunct_literals(conjunct, &bound, definitions, visiting) {
+            if !required.contains(&literal) {
+                required.push(literal);
+            }
+        }
+    }
+    required
+}
+
+fn conjunct_literals(
+    conjunct: &str,
+    bound: &[String],
+    definitions: &[(String, String)],
+    visiting: &mut Vec<String>,
+) -> Vec<String> {
+    let text = conjunct.trim();
+    if word_at_start(text, "not") {
+        return Vec::new();
+    }
+    let Some(rest) = text.strip_prefix("$program").and_then(|rest| {
+        if rest.chars().next().is_some_and(is_identifier_continue) {
+            None
+        } else {
+            rest.trim_start().strip_prefix("<:")
+        }
+    }) else {
+        return node_regex_literals(text, bound);
+    };
+    let rest = rest.trim_start();
+    let rest = if word_at_start(rest, "contains") {
+        rest.get("contains".len()..).unwrap_or("").trim_start()
+    } else {
+        return Vec::new();
+    };
+    let chars: Vec<char> = rest.chars().collect();
+    let Some((name, next)) = read_identifier(&chars, 0) else {
+        return Vec::new();
+    };
+    if chars.get(skip_whitespace(&chars, next)) != Some(&'(') {
+        return Vec::new();
+    }
+    let Some(body) = definitions
+        .iter()
+        .find(|(known, _)| known == &name)
+        .map(|(_, body)| body.clone())
+    else {
+        return Vec::new();
+    };
+    if visiting.contains(&name) {
+        return Vec::new();
+    }
+    visiting.push(name);
+    let literals = fragment_literals(&body, definitions, visiting);
+    visiting.pop();
+    literals
+}
+
+fn node_regex_literals(text: &str, bound: &[String]) -> Vec<String> {
+    let Some(rest) = text.trim().strip_prefix('$') else {
+        return Vec::new();
+    };
+    let chars: Vec<char> = rest.chars().collect();
+    let Some((name, next)) = read_identifier(&chars, 0) else {
+        return Vec::new();
+    };
+    let variable = format!("${name}");
+    if !bound.iter().any(|known| known == &variable) {
+        return Vec::new();
+    }
+    let rest: String = chars.get(next..).unwrap_or(&[]).iter().collect();
+    let Some(rest) = rest.trim_start().strip_prefix("<:") else {
+        return Vec::new();
+    };
+    let rest = rest.trim_start();
+    if word_at_start(rest, "not") {
+        return Vec::new();
+    }
+    match raw_regex_literal(rest) {
+        RawRegex::Literal(pattern) => regex_literals(&pattern),
+        RawRegex::Malformed | RawRegex::NotLiteral => Vec::new(),
+    }
+}
+
+fn bound_node_variables(text: &str) -> Vec<String> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut bound: Vec<String> = Vec::new();
+    let mut assigned: Vec<String> = Vec::new();
+    let mut index = 0_usize;
+    while index < chars.len() {
+        let Some(next) = step_binding(&chars, index, &mut bound, &mut assigned) else {
+            break;
+        };
+        index = next;
+    }
+    bound.retain(|variable| !assigned.contains(variable));
+    bound
+}
+
+fn step_binding(
+    chars: &[char],
+    index: usize,
+    bound: &mut Vec<String>,
+    assigned: &mut Vec<String>,
+) -> Option<usize> {
+    if let Some((quote, start)) = string_start(chars, index) {
+        let end = quoted_end(chars, start, quote)?;
+        if quote == '`' {
+            let inner: String = chars
+                .get(start + 1..end.saturating_sub(1))?
+                .iter()
+                .collect();
+            for variable in snippet_metavariables(&inner) {
+                remember(bound, variable);
+            }
+        }
+        return Some(end);
+    }
+    if let Some((variable, next)) = field_binding_at(chars, index) {
+        remember(bound, variable);
+        return Some(next);
+    }
+    if let Some((name, next)) = metavariable_at(chars, index)
+        && next_is_assignment(chars, next)
+    {
+        remember(assigned, name);
+        return Some(next);
+    }
+    Some(index + 1)
+}
+
+fn remember(items: &mut Vec<String>, item: String) {
+    if !items.contains(&item) {
+        items.push(item);
+    }
+}
+
+fn snippet_metavariables(snippet: &str) -> Vec<String> {
+    let chars: Vec<char> = snippet.chars().collect();
+    let mut found: Vec<String> = Vec::new();
+    let mut index = 0_usize;
+    while index < chars.len() {
+        if let Some((name, next)) = metavariable_at(&chars, index) {
+            if !next_is_assignment(&chars, next) && !found.contains(&name) {
+                found.push(name);
+            }
+            index = next;
+            continue;
+        }
+        index += 1;
+    }
+    found
+}
+
+fn metavariable_at(chars: &[char], index: usize) -> Option<(String, usize)> {
+    if chars.get(index) != Some(&'$') {
+        return None;
+    }
+    let (name, next) = read_identifier(chars, index + 1)?;
+    Some((format!("${name}"), next))
+}
+
+fn next_is_assignment(chars: &[char], next: usize) -> bool {
+    let after = skip_whitespace(chars, next);
+    chars.get(after) == Some(&'=')
+}
+
+fn field_binding_at(chars: &[char], index: usize) -> Option<(String, usize)> {
+    if chars.get(index) != Some(&'$') {
+        return None;
+    }
+    let equals = skip_whitespace_back(chars, index);
+    if chars.get(equals.wrapping_sub(1)) != Some(&'=') {
+        return None;
+    }
+    let field_end = skip_whitespace_back(chars, equals - 1);
+    let field_start = identifier_start_before(chars, field_end);
+    let before = skip_whitespace_back(chars, field_start);
+    if !matches!(chars.get(before.wrapping_sub(1)), Some('(' | ',')) {
+        return None;
+    }
+    let (name, next) = read_identifier(chars, index + 1)?;
+    Some((format!("${name}"), next))
+}
+
+fn skip_whitespace_back(chars: &[char], mut index: usize) -> usize {
+    while index > 0 && chars.get(index - 1).is_some_and(|c| c.is_whitespace()) {
+        index -= 1;
+    }
+    index
+}
+
+fn identifier_start_before(chars: &[char], end: usize) -> usize {
+    let mut index = end;
+    while index > 0
+        && chars
+            .get(index - 1)
+            .is_some_and(|c| is_identifier_continue(*c))
+    {
+        index -= 1;
+    }
+    index
+}
+
+fn regex_literals(pattern: &str) -> Vec<String> {
+    if pattern.contains(['|', '(', ')', '?', '*', '{', '}']) {
+        return Vec::new();
+    }
+    let chars: Vec<char> = pattern.chars().collect();
+    let mut runs: Vec<String> = Vec::new();
+    let mut run = String::new();
+    let mut index = 0_usize;
+    while index < chars.len() {
+        match chars.get(index) {
+            Some('[') => {
+                push_run(&mut run, &mut runs);
+                let Some(after) = skip_character_class(&chars, index) else {
+                    return Vec::new();
+                };
+                index = after;
+            }
+            Some('\\') => {
+                let escaped = chars.get(index + 1).copied();
+                match escaped {
+                    Some(character) if is_regex_punctuation(character) => {
+                        run.push(character);
+                        index += 2;
+                    }
+                    Some(_) => {
+                        push_run(&mut run, &mut runs);
+                        index += 2;
+                    }
+                    None => return Vec::new(),
+                }
+            }
+            Some('+' | '.') => {
+                push_run(&mut run, &mut runs);
+                index += 1;
+            }
+            Some('^' | '$') => {
+                index += 1;
+            }
+            Some(character) => {
+                run.push(*character);
+                index += 1;
+            }
+            None => break,
+        }
+    }
+    push_run(&mut run, &mut runs);
+    runs.retain(|literal| literal.chars().count() >= MIN_LITERAL);
+    runs
+}
+
+const MIN_LITERAL: usize = 6;
+
+fn skip_character_class(chars: &[char], open: usize) -> Option<usize> {
+    let mut index = open + 1;
+    while index < chars.len() {
+        match chars.get(index) {
+            Some('\\') => index += 2,
+            Some(']') => return Some(index + 1),
+            Some(_) => index += 1,
+            None => return None,
+        }
+    }
+    None
+}
+
+fn push_run(run: &mut String, runs: &mut Vec<String>) {
+    if !run.is_empty() {
+        runs.push(std::mem::take(run));
+    }
+}
+
+fn is_regex_punctuation(character: char) -> bool {
+    matches!(
+        character,
+        '.' | '*'
+            | '+'
+            | '?'
+            | '('
+            | ')'
+            | '['
+            | ']'
+            | '{'
+            | '}'
+            | '|'
+            | '^'
+            | '$'
+            | '\\'
+            | '"'
+            | '\''
+    )
+}
+
+fn intersect(sets: impl Iterator<Item = Vec<String>>) -> Vec<String> {
+    let mut sets = sets;
+    let Some(first) = sets.next() else {
+        return Vec::new();
+    };
+    sets.fold(first, |kept, next| {
+        kept.into_iter()
+            .filter(|literal| next.contains(literal))
+            .collect()
+    })
+}
+
+fn union(sets: impl Iterator<Item = Vec<String>>) -> Vec<String> {
+    let mut required: Vec<String> = Vec::new();
+    for set in sets {
+        for literal in set {
+            if !required.contains(&literal) {
+                required.push(literal);
+            }
+        }
+    }
+    required
+}
+
 fn or_and_parts(text: &str, keyword: &str) -> Option<Vec<String>> {
     let chars: Vec<char> = text.chars().collect();
     let index = skip_whitespace(&chars, keyword.chars().count());
@@ -1505,5 +1897,46 @@ mod filename_path_tests {
             .map(|part| part.iter().map(|regex| regex.as_str().to_owned()).collect())
             .collect();
         assert_eq!(parts, vec![vec!["a\\.json".to_owned()], Vec::new()]);
+    }
+
+    #[test]
+    fn worker_rule_requires_its_import_module_literal() {
+        use super::text_literals;
+        let body = "language js\n\npattern entry_base($base) {\n  or {\n    import_statement(source=$source) as $import where {\n      $source <: r\"['\\\"]cloudflare:workers['\\\"]\",\n      $import <: not r\"import\\s+type\\b[\\s\\S]*\",\n      $import <: contains or {\n        import_specifier(name=`WorkerEntrypoint`, alias=$base) where { $base <: not . },\n        import_specifier(name=$base, alias=.) where { $base <: `WorkerEntrypoint` }\n      }\n    },\n    `import * as $namespace from $source` where {\n      $source <: r\"['\\\"]cloudflare:workers['\\\"]\",\n      $base = `$namespace.WorkerEntrypoint`\n    }\n  }\n}\n\npattern extends_base($base) {\n  contains class_heritage() as $heritage where { $heritage <: contains $base }\n}\n\npattern deployed_worker_file() {\n  $filename where {\n    $filename <: r\"apps/workers/[^/]+/src/.*\\.tsx?\",\n    $filename <: not r\"apps/workers/app-builder/src/transpile-worker\\.ts\",\n    $filename <: not r\"apps/workers/public-site/src/worker\\.ts\"\n  }\n}\n\nor {\n  export_statement() as $export where {\n    $filename <: deployed_worker_file(),\n    $export <: r\"export\\s+default\\b[\\s\\S]*\",\n    $program <: contains entry_base($base),\n    $export <: extends_base($base)\n  },\n  class_declaration(name=$class) as $declared where {\n    $filename <: deployed_worker_file(),\n    $program <: contains entry_base($base),\n    $declared <: extends_base($base),\n    $program <: contains or { `export default $class`, `export { $class as default }` }\n  },\n  variable_declarator(name=$class, value=$value) as $declared where {\n    $filename <: deployed_worker_file(),\n    $value <: class(),\n    $program <: contains entry_base($base),\n    $value <: extends_base($base),\n    $program <: contains or { `export default $class`, `export { $class as default }` }\n  }\n}";
+        assert_eq!(text_literals(body), vec!["cloudflare:workers".to_owned()]);
+    }
+
+    #[test]
+    fn a_literal_missing_from_one_or_branch_is_not_required() {
+        use super::text_literals;
+        let body = "or { a() where { $program <: contains both() }, b() where { $other <: r\"zzzzzzzz\" } }\npattern both() { import_statement(source=$source) where { $source <: r\"myliteral\" } }";
+        assert_eq!(text_literals(body), Vec::<String>::new());
+    }
+
+    #[test]
+    fn negated_and_alternation_regexes_require_nothing() {
+        use super::text_literals;
+        let body = "a() where { $program <: not contains r\"cloudflare:workers\" }";
+        assert_eq!(text_literals(body), Vec::<String>::new());
+        let body = "a() where { $program <: contains r\"alpha|beta\" }";
+        assert_eq!(text_literals(body), Vec::<String>::new());
+    }
+
+    #[test]
+    fn regex_literals_skip_classes_and_drop_optional_tails() {
+        use super::regex_literals;
+        assert_eq!(
+            regex_literals("['\\\"]cloudflare:workers['\\\"]"),
+            vec!["cloudflare:workers".to_owned()]
+        );
+        assert_eq!(
+            regex_literals("prefix[a-z]suffix"),
+            vec!["prefix".to_owned(), "suffix".to_owned()]
+        );
+        assert_eq!(regex_literals("ab?cdefg"), Vec::<String>::new());
+        assert_eq!(
+            regex_literals("[a\\]]required"),
+            vec!["required".to_owned()]
+        );
     }
 }
