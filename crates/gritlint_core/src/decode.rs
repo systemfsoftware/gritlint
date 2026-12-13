@@ -961,6 +961,12 @@ fn read_definition(chars: &[char], start: usize) -> Option<(String, String, (usi
         return None;
     }
     let close = matching_delimiter(chars, index, '(', ')')?;
+    if chars
+        .get(index + 1..close)
+        .is_some_and(|parameters| parameters.iter().any(|c| !c.is_whitespace()))
+    {
+        return None;
+    }
     index = skip_whitespace(chars, close + 1);
     if chars.get(index) != Some(&'{') {
         return None;
@@ -1362,11 +1368,12 @@ fn node_regex_literals(text: &str, bound: &[String]) -> Vec<String> {
 
 fn bound_node_variables(text: &str) -> Vec<String> {
     let chars: Vec<char> = text.chars().collect();
+    let negated = negated_spans(&chars);
     let mut bound: Vec<String> = Vec::new();
     let mut assigned: Vec<String> = Vec::new();
     let mut index = 0_usize;
     while index < chars.len() {
-        let Some(next) = step_binding(&chars, index, &mut bound, &mut assigned) else {
+        let Some(next) = step_binding(&chars, index, &mut bound, &mut assigned, &negated) else {
             break;
         };
         index = next;
@@ -1375,15 +1382,77 @@ fn bound_node_variables(text: &str) -> Vec<String> {
     bound
 }
 
+// `not` guarantees only that its operand is absent, so a metavariable it
+// captures says nothing about the file's text.
+fn negated_spans(chars: &[char]) -> Vec<(usize, usize)> {
+    let mut spans: Vec<(usize, usize)> = Vec::new();
+    let mut index = 0_usize;
+    while index < chars.len() {
+        if let Some((quote, start)) = string_start(chars, index) {
+            let Some(end) = quoted_end(chars, start, quote) else {
+                break;
+            };
+            index = end;
+            continue;
+        }
+        if word_at(chars, index, "not") {
+            let end = operand_end(chars, index + "not".len());
+            spans.push((index, end));
+            index = end;
+            continue;
+        }
+        index += 1;
+    }
+    spans
+}
+
+fn operand_end(chars: &[char], from: usize) -> usize {
+    let mut depth = 0_i32;
+    let mut index = from;
+    while index < chars.len() {
+        match chars.get(index) {
+            Some('`' | '"' | '\'') => {
+                let Some((quote, start)) = string_start(chars, index) else {
+                    return index;
+                };
+                let Some(end) = quoted_end(chars, start, quote) else {
+                    return index;
+                };
+                index = end;
+                continue;
+            }
+            Some('(' | '[' | '{') => depth += 1,
+            Some(')' | ']' | '}') => {
+                if depth == 0 {
+                    return index;
+                }
+                depth -= 1;
+            }
+            Some(',') if depth == 0 => return index,
+            Some(_) => {}
+            None => return index,
+        }
+        index += 1;
+    }
+    index
+}
+
+fn in_spans(spans: &[(usize, usize)], index: usize) -> bool {
+    spans
+        .iter()
+        .any(|(start, end)| index >= *start && index < *end)
+}
+
 fn step_binding(
     chars: &[char],
     index: usize,
     bound: &mut Vec<String>,
     assigned: &mut Vec<String>,
+    negated: &[(usize, usize)],
 ) -> Option<usize> {
     if let Some((quote, start)) = string_start(chars, index) {
         let end = quoted_end(chars, start, quote)?;
-        if quote == '`' {
+        if quote == '`' && !in_spans(negated, index) {
             let inner: String = chars
                 .get(start + 1..end.saturating_sub(1))?
                 .iter()
@@ -1395,7 +1464,9 @@ fn step_binding(
         return Some(end);
     }
     if let Some((variable, next)) = field_binding_at(chars, index) {
-        remember(bound, variable);
+        if !in_spans(negated, index) {
+            remember(bound, variable);
+        }
         return Some(next);
     }
     if let Some((name, next)) = metavariable_at(chars, index)
@@ -1453,6 +1524,10 @@ fn field_binding_at(chars: &[char], index: usize) -> Option<(String, usize)> {
     }
     let field_end = skip_whitespace_back(chars, equals - 1);
     let field_start = identifier_start_before(chars, field_end);
+    let field: String = chars.get(field_start..field_end)?.iter().collect();
+    if field == "name" {
+        return None;
+    }
     let before = skip_whitespace_back(chars, field_start);
     if !matches!(chars.get(before.wrapping_sub(1)), Some('(' | ',')) {
         return None;
@@ -1801,23 +1876,21 @@ fn snippet_any(text: &str) -> Option<Vec<String>> {
 }
 
 fn snippet_runs(snippet: &str) -> Vec<String> {
-    let chars: Vec<char> = snippet.chars().collect();
+    // An AST snippet matches a node, not the node's layout: whitespace, quotes
+    // and punctuation may differ in any file it matches, and a metavariable
+    // stands for text the rule never states. Only a whole identifier token is
+    // required text.
     let mut runs: Vec<String> = Vec::new();
     let mut run = String::new();
-    let mut index = 0_usize;
-    while index < chars.len() {
-        if let Some((_, next)) = metavariable_at(&chars, index) {
-            push_run(&mut run, &mut runs);
-            index = next;
+    for character in snippet.chars() {
+        if character == '_' || character.is_ascii_alphanumeric() {
+            run.push(character);
             continue;
         }
-        if let Some(ch) = chars.get(index) {
-            run.push(*ch);
-        }
-        index += 1;
+        push_run(&mut run, &mut runs);
     }
     push_run(&mut run, &mut runs);
-    runs.retain(|run| run.len() >= MIN_LITERAL);
+    runs.retain(|run| run.chars().count() >= MIN_LITERAL);
     runs
 }
 
@@ -2154,23 +2227,65 @@ mod filename_path_tests {
 
     #[test]
     fn or_branches_contribute_any_one_literal() {
-        let body = "language json\n\nor {\n  `\"allowImportingTsExtensions\": true`,\n  `\"rewriteRelativeImportExtensions\": true`\n} as $option where {\n  $option <: within `\"compilerOptions\": $_`\n}\n";
+        let body = "language json\n\nor {\n  `allowImportingTsExtensions`,\n  `rewriteRelativeImportExtensions`\n} as $option where {\n  $option <: within `compilerOptions`\n}\n";
         assert_eq!(
             text_any_literals(body),
             vec![
-                "\"allowImportingTsExtensions\": true".to_owned(),
-                "\"rewriteRelativeImportExtensions\": true".to_owned()
+                "allowImportingTsExtensions".to_owned(),
+                "rewriteRelativeImportExtensions".to_owned()
             ]
         );
     }
 
     #[test]
+    fn a_snippet_requires_only_whole_identifier_tokens() {
+        let body = "language json\n\nor {\n  `\"allowImportingTsExtensions\": true`,\n  `\"rewriteRelativeImportExtensions\": true`\n} as $option where {\n  $option <: within `\"compilerOptions\": $_`\n}\n";
+        assert_eq!(
+            text_any_literals(body),
+            vec![
+                "allowImportingTsExtensions".to_owned(),
+                "rewriteRelativeImportExtensions".to_owned()
+            ]
+        );
+    }
+
+    #[test]
+    fn a_negated_snippet_binds_no_metavariable() {
+        let body =
+            "x() where { $program <: not contains `debug($level)`, $level <: r\"verbose_mode\" }";
+        assert_eq!(text_any_literals(body), Vec::<String>::new());
+        let positive =
+            "x() where { $program <: contains `debug($level)`, $level <: r\"verbose_mode\" }";
+        assert_eq!(text_any_literals(positive), vec!["verbose_mode".to_owned()]);
+    }
+
+    #[test]
+    fn a_file_name_binding_is_never_body_text() {
+        use super::text_literals;
+        assert_eq!(
+            text_literals("file(name=$n, body=$b) where { $n <: r\"apps/workers/.*\" }"),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            text_literals("file(name=$n, body=$b) where { $b <: r\"apps/workers/\" }"),
+            vec!["apps/workers/".to_owned()]
+        );
+    }
+
+    #[test]
+    fn a_parameterised_definition_derives_nothing() {
+        use super::text_literals;
+        let body = "pattern check($filename) { $filename where { $filename <: r\"apps/workers/.*\" } }\n$other <: check($other)";
+        assert_eq!(text_literals(body), Vec::<String>::new());
+    }
+
+    #[test]
     fn conjunctions_union_what_each_side_guarantees() {
-        let body = "language js\n\nor {\n  `const a = 1;`,\n  `const b = 2;`\n} where {\n  $program <: contains `export default`\n}\n";
+        let body = "language js\n\nor {\n  `alphaToken`,\n  `betaToken`\n} where {\n  $program <: contains `gammaToken`\n}\n";
         let any = text_any_literals(body);
-        assert!(any.contains(&"const a = 1;".to_owned()));
-        assert!(any.contains(&"const b = 2;".to_owned()));
-        assert!(any.contains(&"export default".to_owned()));
+        assert!(any.contains(&"alphaToken".to_owned()));
+        assert!(any.contains(&"betaToken".to_owned()));
+        assert!(any.contains(&"gammaToken".to_owned()));
     }
 
     #[test]
@@ -2190,10 +2305,14 @@ mod filename_path_tests {
     }
 
     #[test]
-    fn worker_rule_requires_its_import_module_literal() {
-        use super::text_literals;
-        let body = "language js\n\npattern entry_base($base) {\n  or {\n    import_statement(source=$source) as $import where {\n      $source <: r\"['\\\"]cloudflare:workers['\\\"]\",\n      $import <: not r\"import\\s+type\\b[\\s\\S]*\",\n      $import <: contains or {\n        import_specifier(name=`WorkerEntrypoint`, alias=$base) where { $base <: not . },\n        import_specifier(name=$base, alias=.) where { $base <: `WorkerEntrypoint` }\n      }\n    },\n    `import * as $namespace from $source` where {\n      $source <: r\"['\\\"]cloudflare:workers['\\\"]\",\n      $base = `$namespace.WorkerEntrypoint`\n    }\n  }\n}\n\npattern extends_base($base) {\n  contains class_heritage() as $heritage where { $heritage <: contains $base }\n}\n\npattern deployed_worker_file() {\n  $filename where {\n    $filename <: r\"apps/workers/[^/]+/src/.*\\.tsx?\",\n    $filename <: not r\"apps/workers/app-builder/src/transpile-worker\\.ts\",\n    $filename <: not r\"apps/workers/public-site/src/worker\\.ts\"\n  }\n}\n\nor {\n  export_statement() as $export where {\n    $filename <: deployed_worker_file(),\n    $export <: r\"export\\s+default\\b[\\s\\S]*\",\n    $program <: contains entry_base($base),\n    $export <: extends_base($base)\n  },\n  class_declaration(name=$class) as $declared where {\n    $filename <: deployed_worker_file(),\n    $program <: contains entry_base($base),\n    $declared <: extends_base($base),\n    $program <: contains or { `export default $class`, `export { $class as default }` }\n  },\n  variable_declarator(name=$class, value=$value) as $declared where {\n    $filename <: deployed_worker_file(),\n    $value <: class(),\n    $program <: contains entry_base($base),\n    $value <: extends_base($base),\n    $program <: contains or { `export default $class`, `export { $class as default }` }\n  }\n}";
-        assert_eq!(text_literals(body), vec!["cloudflare:workers".to_owned()]);
+    fn a_parameterised_rule_derives_no_literal_but_its_plain_shape_does() {
+        let parameterised = "language js\n\npattern entry_base($base) {\n  import_statement(source=$source) where {\n    $source <: r\"[\'\\\"]cloudflare:workers[\'\\\"]\"\n  }\n}\n\ncontains entry_base($x)\n";
+        assert_eq!(text_any_literals(parameterised), Vec::<String>::new());
+        let plain = "language js\n\npattern entry() {\n  import_statement(source=$source) where {\n    $source <: r\"[\'\\\"]cloudflare:workers[\'\\\"]\"\n  }\n}\n\ncontains entry()\n";
+        assert_eq!(
+            text_any_literals(plain),
+            vec!["cloudflare:workers".to_owned()]
+        );
     }
 
     #[test]

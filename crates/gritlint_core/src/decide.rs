@@ -333,16 +333,12 @@ fn single_file_outcome(
     let rule = compiled.rule();
     let literals = rule.text_literals();
     let any = rule.text_any();
-    let candidates: Vec<&SelectedFile> = task
-        .files()
-        .iter()
-        .filter(|file| accepts_path(rule, file.path().as_str()))
-        .collect();
     let (accepted, rejected): (Vec<&SelectedFile>, Vec<&SelectedFile>) =
-        candidates.into_iter().partition(|file| {
-            sources
-                .text(file.path())
-                .is_none_or(|text| requires_all(text, literals) && requires_one(text, any))
+        task.files().iter().partition(|file| {
+            accepts_path(rule, file.path().as_str())
+                && sources
+                    .text(file.path())
+                    .is_none_or(|text| requires_all(text, literals) && requires_one(text, any))
         });
     let kept: Vec<SelectedFile> = accepted.into_iter().cloned().collect();
     let refused: Vec<EngineDiagnostic> = rejected

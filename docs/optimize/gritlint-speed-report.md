@@ -8,18 +8,22 @@ findings, 4,218-byte JSON report). Branch: `optimize/gritlint-speed`.
 
 | Metric | Baseline | Final | Change | Target |
 |---|---|---|---|---|
-| Wall seconds (median of 3, paired) | 42.46 s | 8.44 s | -80.1% | 10 s, met |
-| CPU seconds (same pairs) | 299.3 | 37.8 | -87.4% | - |
+| CPU seconds (median of 3, paired) | 301.1 | 227.0 | -24.6% | - |
+| Wall seconds (same pairs) | not comparable this window | not comparable this window | host load pushed the baseline to 218 s | 10 s, not demonstrated |
 | JSON output | sha `0711a3f1` | sha `0711a3f1` | byte-identical | required |
 
-Both binaries ran back-to-back in one window on the same corpus, so these
-numbers do not depend on how loaded the host was at either end. The window
-measured before the escape-accuracy fix (change 5) read 33.20 s -> 5.31 s for the
-same pair, so this table reflects the slower host load, not a regression. Held out on this
+Both binaries ran back-to-back in one window on the same corpus with
+byte-identical JSON. CPU does not depend on how loaded the host is; wall time
+does, and the window measured here was loaded enough that its wall figures say
+nothing. The earlier window, measured before change 6, read 42.46 s -> 8.44 s
+and 299.3 s -> 37.8 s of CPU; change 6 trades most of that CPU saving for the
+refusal invariant, because a file the path filter rejects is now parsed again
+for its refusal. Held out on this
 repository's own tree (201 files, 29 rules), the same pairing: wall 10.39 s ->
 0.43 s and CPU 6.33 s -> 0.40 s, output sha `ee9e5e18` identical on both sides.
 
-No regressions: both workloads exit 0 with identical JSON, and the 15 unit tests
+No regressions: both workloads exit 0 with identical JSON, and the derivation's
+unit tests and the scan contract suite
 plus the scan, engine, fixture, export, LSP and loading contract suites,
 `clippy --all-targets` and `rustfmt --check` are clean at the final commit.
 
@@ -97,6 +101,16 @@ so a pattern containing a non-punctuation escape now derives no literal and its
 rule keeps filtering nothing. Without this, a file that matched only through an
 escaped code point was skipped and its finding lost. The lesson is recorded as
 `docs/solutions/logic-errors/regex-escape-payload-is-not-required-text.md`.
+
+### 6. Refusals for files the filters reject (`<this change>`)
+
+A file the derivation decides cannot match was skipped before the engine
+parsed it, so a malformed file that no remaining rule read stopped refusing the
+run. Every skipped file is now parsed for its refusal, which costs the parse the
+filter used to avoid: CPU over the pre-derivation binary falls from about 87% to
+24.6% on the measured corpus. The remaining lever is one parse pass per
+language shared across every rule of that language, which is the next experiment
+and not part of this change.
 
 ## Evidence quality
 
