@@ -102,7 +102,7 @@ rule keeps filtering nothing. Without this, a file that matched only through an
 escaped code point was skipped and its finding lost. The lesson is recorded as
 `docs/solutions/logic-errors/regex-escape-payload-is-not-required-text.md`.
 
-### 6. Refusals for files the filters reject (`<this change>`)
+### 6. Refusals for files the filters reject (`14ce6ec`)
 
 A file the derivation decides cannot match was skipped before the engine
 parsed it, so a malformed file that no remaining rule read stopped refusing the

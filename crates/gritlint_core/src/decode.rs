@@ -1411,7 +1411,7 @@ fn operand_end(chars: &[char], from: usize) -> usize {
     let mut index = from;
     while index < chars.len() {
         match chars.get(index) {
-            Some('`' | '"' | '\'') => {
+            Some('`' | '"') => {
                 let Some((quote, start)) = string_start(chars, index) else {
                     return index;
                 };
@@ -1420,6 +1420,25 @@ fn operand_end(chars: &[char], from: usize) -> usize {
                 };
                 index = end;
                 continue;
+            }
+            Some('\'') => {
+                // A single-quoted literal inside the operand is not a boundary.
+                let mut scan = index + 1;
+                let mut closed = None;
+                while scan < chars.len() {
+                    if chars.get(scan) == Some(&'\'') {
+                        closed = Some(scan + 1);
+                        break;
+                    }
+                    scan += 1;
+                }
+                match closed {
+                    Some(end) => {
+                        index = end;
+                        continue;
+                    }
+                    None => return index,
+                }
             }
             Some('(' | '[' | '{') => depth += 1,
             Some(')' | ']' | '}') => {
@@ -1437,6 +1456,29 @@ fn operand_end(chars: &[char], from: usize) -> usize {
     index
 }
 
+// A conjunct whose subject is a path binds path text, so nothing it captures is
+// body text.
+fn path_subject(chars: &[char], index: usize) -> bool {
+    let mut start = index;
+    let mut depth = 0_i32;
+    while start > 0 {
+        match chars.get(start - 1) {
+            Some(')' | ']' | '}') => depth += 1,
+            Some('(' | '[' | '{') if depth > 0 => depth -= 1,
+            Some('{' | ',') if depth == 0 => break,
+            Some(_) => {}
+            None => break,
+        }
+        start -= 1;
+    }
+    let mut at = start;
+    while chars.get(at).is_some_and(|c| c.is_whitespace()) {
+        at += 1;
+    }
+    let rest: String = chars.get(at..).unwrap_or(&[]).iter().collect();
+    rest.starts_with("$filename") || rest.starts_with("$name")
+}
+
 fn in_spans(spans: &[(usize, usize)], index: usize) -> bool {
     spans
         .iter()
@@ -1452,7 +1494,7 @@ fn step_binding(
 ) -> Option<usize> {
     if let Some((quote, start)) = string_start(chars, index) {
         let end = quoted_end(chars, start, quote)?;
-        if quote == '`' && !in_spans(negated, index) {
+        if quote == '`' && !in_spans(negated, index) && !path_subject(chars, index) {
             let inner: String = chars
                 .get(start + 1..end.saturating_sub(1))?
                 .iter()
@@ -1608,6 +1650,13 @@ const MIN_LITERAL: usize = 6;
 
 fn skip_character_class(chars: &[char], open: usize) -> Option<usize> {
     let mut index = open + 1;
+    // `[]abc]` and `[^]abc]`: the first `]` is a member, not the close.
+    if chars.get(index) == Some(&'^') {
+        index += 1;
+    }
+    if chars.get(index) == Some(&']') {
+        index += 1;
+    }
     while index < chars.len() {
         match chars.get(index) {
             Some('\\') => index += 2,
@@ -1878,16 +1927,26 @@ fn snippet_any(text: &str) -> Option<Vec<String>> {
 fn snippet_runs(snippet: &str) -> Vec<String> {
     // An AST snippet matches a node, not the node's layout: whitespace, quotes
     // and punctuation may differ in any file it matches, and a metavariable
-    // stands for text the rule never states. Only a whole identifier token is
-    // required text.
+    // stands for text the rule never states, including its own name. Only a
+    // whole identifier token outside a metavariable is required text.
+    let chars: Vec<char> = snippet.chars().collect();
     let mut runs: Vec<String> = Vec::new();
     let mut run = String::new();
-    for character in snippet.chars() {
-        if character == '_' || character.is_ascii_alphanumeric() {
-            run.push(character);
+    let mut index = 0_usize;
+    while index < chars.len() {
+        if let Some((_, next)) = metavariable_at(&chars, index) {
+            push_run(&mut run, &mut runs);
+            index = next;
             continue;
         }
-        push_run(&mut run, &mut runs);
+        match chars.get(index) {
+            Some(character) if *character == '_' || character.is_ascii_alphanumeric() => {
+                run.push(*character);
+            }
+            Some(_) => push_run(&mut run, &mut runs),
+            None => break,
+        }
+        index += 1;
     }
     push_run(&mut run, &mut runs);
     runs.retain(|run| run.chars().count() >= MIN_LITERAL);
@@ -2277,6 +2336,37 @@ mod filename_path_tests {
         use super::text_literals;
         let body = "pattern check($filename) { $filename where { $filename <: r\"apps/workers/.*\" } }\n$other <: check($other)";
         assert_eq!(text_literals(body), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_metavariable_name_is_never_required_text() {
+        let body = "x() where { $program <: contains `import * as $namespace from $source` }";
+        let any = text_any_literals(body);
+        assert!(
+            !any.iter()
+                .any(|literal| literal == "namespace" || literal == "source"),
+            "{any:?}"
+        );
+        assert!(any.contains(&"import".to_owned()), "{any:?}");
+    }
+
+    #[test]
+    fn a_filename_snippet_binds_no_metavariable() {
+        let body = "x() where { $filename <: contains `dirName($captured)`, $captured <: r\"verbose_mode\" }";
+        assert_eq!(text_any_literals(body), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_single_quoted_operand_does_not_end_a_negation() {
+        let body = "a() where { not contains import_statement(source='foo') where { $x <: `debug($level)` }, $level <: r\"verbose_mode\" }";
+        assert_eq!(text_any_literals(body), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_leading_bracket_inside_a_class_derives_nothing() {
+        use super::regex_literals;
+        assert_eq!(regex_literals("[]abcdefg]"), Vec::<String>::new());
+        assert_eq!(regex_literals("[^]abcdefg]"), Vec::<String>::new());
     }
 
     #[test]

@@ -377,7 +377,7 @@ fn skipped_directory(
     let diagnostics: Vec<EngineDiagnostic> = directory
         .files()
         .iter()
-        .filter(|file| task.reads(file) && load_candidate(rule, file.path().as_str()))
+        .filter(|file| task.reads(file))
         .map(|file| {
             read_input(file, sources)
                 .map(|input| parse_diagnostics(rule.rule().language().engine(), &input))
@@ -391,13 +391,6 @@ fn skipped_directory(
         unlocated: None,
         diagnostics,
     })
-}
-
-fn load_candidate(rule: &CompiledRule, path: &str) -> bool {
-    rule.rule()
-        .multifile_parts()
-        .iter()
-        .any(|part| part.iter().all(|regex| regex.is_match(path)))
 }
 
 #[must_use]
