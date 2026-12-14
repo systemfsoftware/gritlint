@@ -1570,26 +1570,41 @@ fn operand_end(chars: &[char], from: usize) -> usize {
     index
 }
 
-// The first parameter of every file($first, ...) is a path whatever it is
-// named, so a conjunct on it binds path text only.
+fn file_path_argument(argument: &[char], position: usize) -> Option<String> {
+    let at = skip_trivia(argument, 0);
+    let start = if word_at(argument, at, "name") {
+        let equals = skip_trivia(argument, at + "name".len());
+        (argument.get(equals) == Some(&'=')).then(|| skip_trivia(argument, equals + 1))?
+    } else if position == 0 {
+        at
+    } else {
+        return None;
+    };
+    metavariable_at(argument, start).map(|(name, _)| name)
+}
+
 fn file_first_parameters(chars: &[char]) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();
     let mut index = 0_usize;
     while index < chars.len() {
         if word_at(chars, index, "file") {
             let open = skip_trivia(chars, index + "file".len());
-            if chars.get(open) == Some(&'(') {
-                let mut at = skip_trivia(chars, open + 1);
-                if word_at(chars, at, "name") {
-                    let after_name = skip_trivia(chars, at + "name".len());
-                    if chars.get(after_name) == Some(&'=') {
-                        at = skip_trivia(chars, after_name + 1);
-                    }
-                }
-                if let Some((name, _)) = metavariable_at(chars, at)
-                    && !found.contains(&name)
+            if chars.get(open) == Some(&'(')
+                && let Some(close) = matching_delimiter(chars, open, '(', ')')
+            {
+                let arguments: String =
+                    chars.get(open + 1..close).unwrap_or(&[]).iter().collect();
+                for (position, argument) in split_top_commas(&arguments)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .enumerate()
                 {
-                    found.push(name);
+                    let argument: Vec<char> = argument.chars().collect();
+                    if let Some(name) = file_path_argument(&argument, position)
+                        && !found.contains(&name)
+                    {
+                        found.push(name);
+                    }
                 }
             }
         }
@@ -1633,12 +1648,37 @@ fn alternative_spans(chars: &[char]) -> Vec<(usize, usize)> {
     spans
 }
 
+fn string_spans(chars: &[char]) -> Vec<(usize, usize)> {
+    let mut spans: Vec<(usize, usize)> = Vec::new();
+    let mut index = 0_usize;
+    while index < chars.len() {
+        if let Some((quote, start)) = string_start(chars, index) {
+            let Some(end) = quoted_end(chars, start, quote) else {
+                break;
+            };
+            spans.push((start, end));
+            index = end;
+            continue;
+        }
+        index += 1;
+    }
+    spans
+}
+
 // A conjunct whose subject is a path binds path text, so nothing it captures is
 // body text.
 fn path_subject(chars: &[char], index: usize, path_variables: &[String]) -> bool {
     let mut start = index;
     let mut depth = 0_i32;
+    let strings = string_spans(chars);
     while start > 0 {
+        if let Some((open, _)) = strings
+            .iter()
+            .find(|(open, close)| start > *open && start - 1 < *close)
+        {
+            start = *open;
+            continue;
+        }
         match chars.get(start - 1) {
             Some(')' | ']' | '}') => depth += 1,
             Some('(' | '[' | '{') if depth > 0 => depth -= 1,
@@ -2734,6 +2774,18 @@ mod filename_path_tests {
     #[test]
     fn a_parenthesised_path_subject_still_marks_its_captures() {
         let body = "x() where { ($filename <: contains `dirName($captured)`, $captured <: r\"verbose_mode\") }";
+        assert_eq!(text_any_literals(body), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_named_path_parameter_after_the_body_is_still_a_path() {
+        let body = "multifile { file(body = $body, name = $path) where { $path <: contains `dirName($captured)`, $captured <: r\"verbose_mode\" } }";
+        assert_eq!(text_any_literals(body), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_comma_inside_a_string_does_not_end_the_subject_scan() {
+        let body = "x() where { $filename <: r\"a,b\" + `dirName($captured)`, $captured <: r\"verbose_mode\" }";
         assert_eq!(text_any_literals(body), Vec::<String>::new());
     }
 
