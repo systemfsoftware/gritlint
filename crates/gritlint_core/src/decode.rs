@@ -1030,13 +1030,46 @@ fn required_set(
     where_conjunct_regexes(text, &["$filename"], definitions, visiting)
 }
 
+// A negation may hide behind comments and parentheses: `// c\n(not foo())`.
+fn starts_with_negation(text: &str) -> bool {
+    let chars: Vec<char> = text.chars().collect();
+    let mut index = 0_usize;
+    loop {
+        index = skip_trivia(&chars, index);
+        if chars.get(index) == Some(&'(') {
+            index += 1;
+            continue;
+        }
+        break;
+    }
+    word_at(&chars, index, "not")
+}
+
+fn skip_trivia(chars: &[char], from: usize) -> usize {
+    let mut index = from;
+    loop {
+        let before = index;
+        while chars.get(index).is_some_and(|c| c.is_whitespace()) {
+            index += 1;
+        }
+        if chars.get(index) == Some(&'/') && chars.get(index + 1) == Some(&'/') {
+            index = line_end(chars, index);
+        } else if let Some(end) = block_comment_end(chars, index) {
+            index = end;
+        }
+        if index == before {
+            return index;
+        }
+    }
+}
+
 fn where_conjunct_regexes(
     text: &str,
     variables: &[&str],
     definitions: &[(String, String)],
     visiting: &mut Vec<String>,
 ) -> Option<Vec<String>> {
-    if word_at_start(text.trim(), "not") {
+    if starts_with_negation(text) {
         return Some(Vec::new());
     }
     let chars: Vec<char> = text.chars().collect();
@@ -1229,7 +1262,7 @@ fn part_required_regexes(
     visiting: &mut Vec<String>,
 ) -> Option<Vec<String>> {
     let text = part.trim();
-    if word_at_start(text, "not") {
+    if starts_with_negation(text) {
         return Some(Vec::new());
     }
     let chars: Vec<char> = text.chars().collect();
@@ -1318,7 +1351,7 @@ fn where_literals(
     definitions: &[(String, String)],
     visiting: &mut Vec<String>,
 ) -> Vec<String> {
-    if word_at_start(text.trim(), "not") {
+    if starts_with_negation(text) {
         return Vec::new();
     }
     let chars: Vec<char> = text.chars().collect();
@@ -1361,7 +1394,7 @@ fn conjunct_literals(
     visiting: &mut Vec<String>,
 ) -> Vec<String> {
     let text = conjunct.trim();
-    if word_at_start(text, "not") {
+    if starts_with_negation(text) {
         return Vec::new();
     }
     let Some(rest) = text.strip_prefix("$program").and_then(|rest| {
@@ -1431,11 +1464,18 @@ fn node_regex_literals(text: &str, bound: &[String]) -> Vec<String> {
 fn bound_node_variables(text: &str) -> Vec<String> {
     let chars: Vec<char> = text.chars().collect();
     let negated = negated_spans(&chars);
+    let path_variables = file_first_parameters(&chars);
+    let alternatives = alternative_spans(&chars);
     let mut bound: Vec<String> = Vec::new();
     let mut assigned: Vec<String> = Vec::new();
     let mut index = 0_usize;
     while index < chars.len() {
-        let Some(next) = step_binding(&chars, index, &mut bound, &mut assigned, &negated) else {
+        let exclusions = BindingExclusions {
+            negated: &negated,
+            path_variables: &path_variables,
+            alternatives: &alternatives,
+        };
+        let Some(next) = step_binding(&chars, index, &mut bound, &mut assigned, &exclusions) else {
             break;
         };
         index = next;
@@ -1522,9 +1562,59 @@ fn operand_end(chars: &[char], from: usize) -> usize {
     index
 }
 
+// The first parameter of every file($first, ...) is a path whatever it is
+// named, so a conjunct on it binds path text only.
+fn file_first_parameters(chars: &[char]) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    let mut index = 0_usize;
+    while index < chars.len() {
+        if word_at(chars, index, "file") {
+            let open = skip_trivia(chars, index + "file".len());
+            if chars.get(open) == Some(&'(') {
+                let at = skip_trivia(chars, open + 1);
+                if let Some((name, _)) = metavariable_at(chars, at)
+                    && !found.contains(&name)
+                {
+                    found.push(name);
+                }
+            }
+        }
+        index += 1;
+    }
+    found
+}
+
+// A metavariable bound in only one `or` branch is not bound at all: siblings
+// of the branch may match without it.
+fn alternative_spans(chars: &[char]) -> Vec<(usize, usize)> {
+    let mut spans: Vec<(usize, usize)> = Vec::new();
+    let mut index = 0_usize;
+    while index < chars.len() {
+        if let Some((quote, start)) = string_start(chars, index) {
+            let Some(end) = quoted_end(chars, start, quote) else {
+                break;
+            };
+            index = end;
+            continue;
+        }
+        if word_at(chars, index, "or") {
+            let open = skip_trivia(chars, index + "or".len());
+            if chars.get(open) == Some(&'{')
+                && let Some(close) = matching_delimiter(chars, open, '{', '}')
+            {
+                spans.push((index, close + 1));
+                index = close + 1;
+                continue;
+            }
+        }
+        index += 1;
+    }
+    spans
+}
+
 // A conjunct whose subject is a path binds path text, so nothing it captures is
 // body text.
-fn path_subject(chars: &[char], index: usize) -> bool {
+fn path_subject(chars: &[char], index: usize, path_variables: &[String]) -> bool {
     let mut start = index;
     let mut depth = 0_i32;
     while start > 0 {
@@ -1542,7 +1632,17 @@ fn path_subject(chars: &[char], index: usize) -> bool {
         at += 1;
     }
     let rest: String = chars.get(at..).unwrap_or(&[]).iter().collect();
-    rest.starts_with("$filename") || rest.starts_with("$name")
+    ["$filename", "$name"]
+        .iter()
+        .copied()
+        .chain(path_variables.iter().map(String::as_str))
+        .any(|subject| {
+            rest.starts_with(subject)
+                && !rest
+                    .chars()
+                    .nth(subject.chars().count())
+                    .is_some_and(is_identifier_continue)
+        })
 }
 
 fn in_spans(spans: &[(usize, usize)], index: usize) -> bool {
@@ -1551,16 +1651,26 @@ fn in_spans(spans: &[(usize, usize)], index: usize) -> bool {
         .any(|(start, end)| index >= *start && index < *end)
 }
 
+struct BindingExclusions<'a> {
+    negated: &'a [(usize, usize)],
+    path_variables: &'a [String],
+    alternatives: &'a [(usize, usize)],
+}
+
 fn step_binding(
     chars: &[char],
     index: usize,
     bound: &mut Vec<String>,
     assigned: &mut Vec<String>,
-    negated: &[(usize, usize)],
+    exclusions: &BindingExclusions<'_>,
 ) -> Option<usize> {
     if let Some((quote, start)) = string_start(chars, index) {
         let end = quoted_end(chars, start, quote)?;
-        if quote == '`' && !in_spans(negated, index) && !path_subject(chars, index) {
+        if quote == '`'
+            && !in_spans(exclusions.negated, index)
+            && !in_spans(exclusions.alternatives, index)
+            && !path_subject(chars, index, exclusions.path_variables)
+        {
             let inner: String = chars
                 .get(start + 1..end.saturating_sub(1))?
                 .iter()
@@ -1572,7 +1682,10 @@ fn step_binding(
         return Some(end);
     }
     if let Some((variable, next)) = field_binding_at(chars, index) {
-        if !in_spans(negated, index) && !path_subject(chars, index) {
+        if !in_spans(exclusions.negated, index)
+            && !in_spans(exclusions.alternatives, index)
+            && !path_subject(chars, index, exclusions.path_variables)
+        {
             remember(bound, variable);
         }
         return Some(next);
@@ -1598,7 +1711,11 @@ fn snippet_metavariables(snippet: &str) -> Vec<String> {
     let mut index = 0_usize;
     while index < chars.len() {
         if let Some((name, next)) = metavariable_at(&chars, index) {
-            if !next_is_assignment(&chars, next) && !found.contains(&name) {
+            if !next_is_assignment(&chars, next)
+                && !preceded_by_as(&chars, index)
+                && !is_regex_capture(&chars, index)
+                && !found.contains(&name)
+            {
                 found.push(name);
             }
             index = next;
@@ -1615,6 +1732,25 @@ fn metavariable_at(chars: &[char], index: usize) -> Option<(String, usize)> {
     }
     let (name, next) = read_identifier(chars, index + 1)?;
     Some((format!("${name}"), next))
+}
+
+fn preceded_by_as(chars: &[char], index: usize) -> bool {
+    let end = skip_whitespace_back(chars, index);
+    if end < 2 || chars.get(end - 2) != Some(&'a') || chars.get(end - 1) != Some(&'s') {
+        return false;
+    }
+    !chars
+        .get(end.wrapping_sub(3))
+        .is_some_and(|c| is_identifier_continue(*c))
+}
+
+fn is_regex_capture(chars: &[char], index: usize) -> bool {
+    let paren = skip_whitespace_back(chars, index);
+    if chars.get(paren.wrapping_sub(1)) != Some(&'(') {
+        return false;
+    }
+    let quote = skip_whitespace_back(chars, paren - 1);
+    chars.get(quote.wrapping_sub(1)) == Some(&'"')
 }
 
 fn next_is_assignment(chars: &[char], next: usize) -> bool {
@@ -1837,7 +1973,7 @@ fn where_any(
     definitions: &[(String, String)],
     visiting: &mut Vec<String>,
 ) -> Option<Vec<String>> {
-    if word_at_start(text.trim(), "not") {
+    if starts_with_negation(text) {
         return None;
     }
     let chars: Vec<char> = text.chars().collect();
@@ -1938,7 +2074,7 @@ fn conjunct_any(
     visiting: &mut Vec<String>,
 ) -> Option<Vec<String>> {
     let text = conjunct.trim();
-    if word_at_start(text, "not") {
+    if starts_with_negation(text) {
         return None;
     }
     let Some(rest) = text.strip_prefix("$program").and_then(|rest| {
@@ -2482,6 +2618,42 @@ mod filename_path_tests {
     #[test]
     fn an_escaped_quote_does_not_end_a_negation() {
         let body = "a() where { not contains call('it\\'s', `debug($level)`), $level <: r\"verbose_mode\" }";
+        assert_eq!(text_any_literals(body), Vec::<String>::new());
+    }
+
+    #[test]
+    fn comments_and_parentheses_do_not_hide_a_negation() {
+        use super::text_literals;
+        assert_eq!(
+            text_any_literals("// guard\nnot foo() where { $program <: r\"secret_token\" }"),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            text_literals("/* guard */ not foo() where { $program <: r\"secret_token\" }"),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            text_any_literals("(not foo()) where { $program <: r\"secret_token\" }"),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn a_differently_named_file_parameter_is_still_a_path() {
+        let body = "file($path, $body) where { $path <: contains `dirName($captured)`, $captured <: r\"verbose_mode\" }";
+        assert_eq!(text_any_literals(body), Vec::<String>::new());
+    }
+
+    #[test]
+    fn an_alternative_branch_binds_no_metavariable() {
+        let body = "x() where { $program <: contains or { `debug($level)`, `trace($other)` }, $level <: r\"verbose_mode\" }";
+        assert_eq!(text_any_literals(body), Vec::<String>::new());
+    }
+
+    #[test]
+    fn an_as_binding_inside_a_snippet_is_not_body_text() {
+        let body =
+            "x() where { $program <: contains `debug($x) as $level`, $level <: r\"verbose_mode\" }";
         assert_eq!(text_any_literals(body), Vec::<String>::new());
     }
 
