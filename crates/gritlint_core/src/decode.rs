@@ -1036,6 +1036,9 @@ fn where_conjunct_regexes(
     definitions: &[(String, String)],
     visiting: &mut Vec<String>,
 ) -> Option<Vec<String>> {
+    if word_at_start(text.trim(), "not") {
+        return Some(Vec::new());
+    }
     let chars: Vec<char> = text.chars().collect();
     let where_index = match outer_where(&chars) {
         OuterWhere::Found(index) => index,
@@ -1150,16 +1153,72 @@ fn multifile_parts(main: &str) -> Option<Vec<String>> {
         if let Some((quote, start)) = string_start(&chars, index) {
             index = quoted_end(&chars, start, quote)?;
         } else if word_at(&chars, index, "multifile") {
+            if !only_trivia(chars.get(..index).unwrap_or(&[])) {
+                return None;
+            }
             let open = skip_whitespace(&chars, index + "multifile".len());
             if chars.get(open) != Some(&'{') {
                 return None;
             }
             let close = matching_delimiter(&chars, open, '{', '}')?;
+            if !only_trivia(chars.get(close + 1..).unwrap_or(&[])) {
+                return None;
+            }
             let inner: String = chars.get(open + 1..close)?.iter().collect();
             return split_top_commas(&inner);
         } else {
             index += 1;
         }
+    }
+    None
+}
+
+// Whitespace, comments and a `language <name>` line carry no pattern, so a
+// `multifile` block after only those is still the whole rule.
+fn only_trivia(chars: &[char]) -> bool {
+    let mut index = 0_usize;
+    while index < chars.len() {
+        if chars.get(index).is_some_and(|c| c.is_whitespace()) {
+            index += 1;
+            continue;
+        }
+        if word_at(chars, index, "language") {
+            index = line_end(chars, index);
+            continue;
+        }
+        if chars.get(index) == Some(&'/') && chars.get(index + 1) == Some(&'/') {
+            index = line_end(chars, index);
+            continue;
+        }
+        match block_comment_end(chars, index) {
+            Some(end) => index = end,
+            None if chars.get(index) == Some(&'/') && chars.get(index + 1) == Some(&'*') => {
+                return false;
+            }
+            None => return false,
+        }
+    }
+    true
+}
+
+fn line_end(chars: &[char], from: usize) -> usize {
+    let mut index = from;
+    while chars.get(index).is_some_and(|c| *c != '\n') {
+        index += 1;
+    }
+    index
+}
+
+fn block_comment_end(chars: &[char], from: usize) -> Option<usize> {
+    if chars.get(from) != Some(&'/') || chars.get(from + 1) != Some(&'*') {
+        return None;
+    }
+    let mut scan = from + 2;
+    while scan + 1 < chars.len() {
+        if chars.get(scan) == Some(&'*') && chars.get(scan + 1) == Some(&'/') {
+            return Some(scan + 2);
+        }
+        scan += 1;
     }
     None
 }
@@ -1259,6 +1318,9 @@ fn where_literals(
     definitions: &[(String, String)],
     visiting: &mut Vec<String>,
 ) -> Vec<String> {
+    if word_at_start(text.trim(), "not") {
+        return Vec::new();
+    }
     let chars: Vec<char> = text.chars().collect();
     let where_index = match outer_where(&chars) {
         OuterWhere::Found(index) => index,
@@ -1426,11 +1488,15 @@ fn operand_end(chars: &[char], from: usize) -> usize {
                 let mut scan = index + 1;
                 let mut closed = None;
                 while scan < chars.len() {
-                    if chars.get(scan) == Some(&'\'') {
-                        closed = Some(scan + 1);
-                        break;
+                    match chars.get(scan) {
+                        Some('\\') => scan += 2,
+                        Some('\'') => {
+                            closed = Some(scan + 1);
+                            break;
+                        }
+                        Some(_) => scan += 1,
+                        None => break,
                     }
-                    scan += 1;
                 }
                 match closed {
                     Some(end) => {
@@ -1506,7 +1572,7 @@ fn step_binding(
         return Some(end);
     }
     if let Some((variable, next)) = field_binding_at(chars, index) {
-        if !in_spans(negated, index) {
+        if !in_spans(negated, index) && !path_subject(chars, index) {
             remember(bound, variable);
         }
         return Some(next);
@@ -1660,9 +1726,11 @@ fn skip_character_class(chars: &[char], open: usize) -> Option<usize> {
     while index < chars.len() {
         match chars.get(index) {
             Some('\\') => index += 2,
+            // A nested class (`[:alpha:]`, `[a-z&&[^c]]`) is not a plain class:
+            // bail so no tail of it is read as required text.
+            Some('[') | None => return None,
             Some(']') => return Some(index + 1),
             Some(_) => index += 1,
-            None => return None,
         }
     }
     None
@@ -1769,6 +1837,9 @@ fn where_any(
     definitions: &[(String, String)],
     visiting: &mut Vec<String>,
 ) -> Option<Vec<String>> {
+    if word_at_start(text.trim(), "not") {
+        return None;
+    }
     let chars: Vec<char> = text.chars().collect();
     let OuterWhere::Found(where_index) = outer_where(&chars) else {
         return bare_any(text, definitions, visiting);
@@ -2367,6 +2438,51 @@ mod filename_path_tests {
         use super::regex_literals;
         assert_eq!(regex_literals("[]abcdefg]"), Vec::<String>::new());
         assert_eq!(regex_literals("[^]abcdefg]"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_negated_pattern_with_a_where_clause_derives_nothing() {
+        use super::text_literals;
+        assert_eq!(
+            branches("not foo() where { $filename <: r\"apps/workers/.*\" }"),
+            Vec::<Vec<String>>::new()
+        );
+        assert_eq!(
+            text_literals("not foo() where { $program <: r\"secret_token\" }"),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            text_any_literals("not foo() where { $program <: r\"secret_token\" }"),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn a_wrapped_multifile_block_yields_no_parts() {
+        use super::multifile_required_parts;
+        let wrapped = "or { multifile { file($name, $body) where { $name <: r\"tsconfig\\.json\" } }, multifile { file($name, $body) where { $name <: r\"package\\.json\" } } }";
+        assert!(multifile_required_parts(wrapped).is_empty());
+        let negated =
+            "not multifile { file($name, $body) where { $name <: r\"tsconfig\\.json\" } }";
+        assert!(multifile_required_parts(negated).is_empty());
+    }
+
+    #[test]
+    fn a_field_binding_under_a_path_subject_is_not_body_text() {
+        let body = "x() where { $filename <: some_pattern(path=$p), $p <: r\"apps/workers/\" }";
+        assert_eq!(text_any_literals(body), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_nested_character_class_derives_nothing() {
+        use super::regex_literals;
+        assert_eq!(regex_literals("[[:alpha:]]abcdef"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn an_escaped_quote_does_not_end_a_negation() {
+        let body = "a() where { not contains call('it\\'s', `debug($level)`), $level <: r\"verbose_mode\" }";
+        assert_eq!(text_any_literals(body), Vec::<String>::new());
     }
 
     #[test]
