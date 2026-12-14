@@ -1648,7 +1648,11 @@ fn path_subject(chars: &[char], index: usize, path_variables: &[String]) -> bool
         }
         start -= 1;
     }
-    let at = skip_trivia(chars, start);
+    let mut at = skip_trivia(chars, start);
+    // A conjunct may be wrapped in parentheses; they are not its subject.
+    while chars.get(at) == Some(&'(') {
+        at = skip_trivia(chars, at + 1);
+    }
     let rest: String = chars.get(at..).unwrap_or(&[]).iter().collect();
     ["$filename", "$name"]
         .iter()
@@ -1848,11 +1852,8 @@ fn regex_literals(pattern: &str) -> Vec<String> {
                     Some(_) | None => return Vec::new(),
                 }
             }
-            Some('+' | '.') => {
+            Some('+' | '.' | '^' | '$') => {
                 push_run(&mut run, &mut runs);
-                index += 1;
-            }
-            Some('^' | '$') => {
                 index += 1;
             }
             Some(character) => {
@@ -2166,6 +2167,20 @@ fn snippet_runs(snippet: &str) -> Vec<String> {
             continue;
         }
         match chars.get(index) {
+            // `$...rest` binds a spread, so the name after the dots is the
+            // metavariable's, not text any file must contain.
+            Some('$') if chars.get(index + 1..index + 4) == Some(&['.', '.', '.'][..]) => {
+                push_run(&mut run, &mut runs);
+                match read_identifier(&chars, index + 4) {
+                    Some((_, next)) => index = next,
+                    None => index += 1,
+                }
+                continue;
+            }
+            // An escape stands for text the snippet does not spell out, and how
+            // it decodes belongs to the target language: nothing here is text a
+            // matching file must contain.
+            Some('\\') => return Vec::new(),
             Some(character) if *character == '_' || character.is_ascii_alphanumeric() => {
                 run.push(*character);
             }
@@ -2706,6 +2721,33 @@ mod filename_path_tests {
     fn a_concatenated_metavariable_is_not_body_text() {
         let body = "x() where { $program <: contains `debug($level)`, $level += \"_mode\", $level <: r\"verbose_mode\" }";
         assert_eq!(text_any_literals(body), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_spread_metavariable_and_an_escape_are_not_required_text() {
+        let spread = "x() where { $program <: contains `$firstArg, $...restArgs` }";
+        assert_eq!(text_any_literals(spread), Vec::<String>::new());
+        let escaped = "x() where { $program <: contains `foo\\nbarbazqux` }";
+        assert_eq!(text_any_literals(escaped), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_parenthesised_path_subject_still_marks_its_captures() {
+        let body = "x() where { ($filename <: contains `dirName($captured)`, $captured <: r\"verbose_mode\") }";
+        assert_eq!(text_any_literals(body), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_mid_pattern_anchor_does_not_fuse_a_literal() {
+        use super::regex_literals;
+        assert_eq!(
+            regex_literals("abcdef$ghijkl"),
+            vec!["abcdef".to_owned(), "ghijkl".to_owned()]
+        );
+        assert_eq!(
+            regex_literals("abcdef^ghijkl"),
+            vec!["abcdef".to_owned(), "ghijkl".to_owned()]
+        );
     }
 
     #[test]
