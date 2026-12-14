@@ -232,6 +232,30 @@ pub fn parse(language: TargetLanguage, file: &InputFile) -> bool {
         .is_some()
 }
 
+#[must_use]
+pub fn parse_diagnostics(language: TargetLanguage, file: &InputFile) -> Vec<EngineDiagnostic> {
+    let mut logs = AnalysisLogs::from(Vec::new());
+    language.get_parser().parse_file(
+        &file.contents,
+        Some(Path::new(&file.path)),
+        &mut logs,
+        FileOrigin::Fresh,
+    );
+    logs.iter()
+        .map(|log| EngineDiagnostic {
+            path: log
+                .file
+                .as_ref()
+                .map(|file| file.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            level: log.level.unwrap_or(0),
+            message: log.message.clone(),
+            line: log.position.as_ref().map_or(1, |position| position.line),
+            column: log.position.as_ref().map_or(1, |position| position.column),
+        })
+        .collect()
+}
+
 fn build_library(request: &CompileRequest) -> Result<BTreeMap<String, String>, EngineError> {
     let mut library: BTreeMap<String, String> = BTreeMap::new();
 
