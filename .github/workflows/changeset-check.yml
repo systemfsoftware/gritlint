@@ -11,7 +11,7 @@ permissions:
 jobs:
   check:
     name: changeset · shared tooling
-    uses: systemfsoftware/pnpm-release-management/.github/workflows/changeset-check.yml@b255966726dc197ff6a7018a2667c384c7e4a22d
+    uses: systemfsoftware/pnpm-release-management/.github/workflows/changeset-check.yml@e057ec8c144ec2115d4ceda6d19892baf4157f6a
     permissions:
       contents: read
       pull-requests: read
