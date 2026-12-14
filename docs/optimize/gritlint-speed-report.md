@@ -8,7 +8,7 @@ findings, 4,218-byte JSON report). Branch: `optimize/gritlint-speed`.
 
 | Metric | Baseline | Final | Change | Target |
 |---|---|---|---|---|
-| CPU seconds (median of 3, paired) | 301.1 | 227.0 | -24.6% | - |
+| CPU seconds (median of 3, paired) | 298.6 | 225.2 | -24.6% | - |
 | Wall seconds (same pairs) | not comparable this window | not comparable this window | host load pushed the baseline to 218 s | 10 s, not demonstrated |
 | JSON output | sha `0711a3f1` | sha `0711a3f1` | byte-identical | required |
 
