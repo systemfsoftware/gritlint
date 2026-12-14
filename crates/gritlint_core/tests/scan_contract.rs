@@ -43,6 +43,7 @@ multifile {
 "#;
 
 const REACT_PAIR: &str = "language json\n`\"react\": $_`\n";
+const PATH_TARGET: &str = "language json\n`\"react\": $_` where { $filename <: r\"src/.*\" }\n";
 
 fn write(base: &Path, path: &str, contents: &str) {
     let target = base.join(path);
@@ -175,6 +176,21 @@ fn the_refusal_names_every_unparseable_file_in_path_order() {
         error.target().map(|target| target.file()),
         Some("a/tsconfig.json"),
         "an editor that drops one refused file at a time starts with the first"
+    );
+}
+
+#[test]
+fn a_malformed_file_the_path_filter_excludes_still_refuses_the_run() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    write(temp.path(), "src/ok.json", "{\"react\": \"1\"}");
+    write(temp.path(), "other/broken.json", "{\"compilerOptions\": {");
+
+    let error = scan(temp.path(), &[rule("json", PATH_TARGET)], &[])
+        .expect_err("a malformed target file is an instrument error whatever its path");
+
+    assert!(
+        error.to_string().contains("other/broken.json"),
+        "the refused file is named: {error}"
     );
 }
 

@@ -4,7 +4,9 @@ use crate::domain::{
     ParsedRule, Range, RelPath, RuleCount, RuleKind, RuleStep, ScanPlan, SelectedFile,
     SelectedFiles, Sources, Verdict,
 };
-use crate::engine::{DiagnosticKind, EngineDiagnostic, EngineMatch, EngineOutcome, InputFile};
+use crate::engine::{
+    DiagnosticKind, EngineDiagnostic, EngineMatch, EngineOutcome, InputFile, parse_diagnostics,
+};
 use crate::error::GritlintError;
 use rayon::prelude::*;
 use regex::Regex;
@@ -286,8 +288,15 @@ pub fn executions(plan: &ScanPlan, sources: &Sources) -> Result<Vec<Execution>, 
 }
 
 fn execution(task: &Task<'_>, sources: &Sources) -> Result<Execution, GritlintError> {
-    let files = task
-        .files()
+    execution_files(task, task.files(), sources)
+}
+
+fn execution_files(
+    task: &Task<'_>,
+    files: &[SelectedFile],
+    sources: &Sources,
+) -> Result<Execution, GritlintError> {
+    let files = files
         .iter()
         .map(|file| input_file(task, file, sources).map(|input| (input, task.reads(file))))
         .collect::<Result<Vec<_>, _>>()?;
@@ -295,6 +304,93 @@ fn execution(task: &Task<'_>, sources: &Sources) -> Result<Execution, GritlintEr
         task.rule().rule().language().engine(),
         files,
     ))
+}
+
+fn requires_all(text: &str, literals: &[String]) -> bool {
+    literals
+        .iter()
+        .all(|literal| text.contains(literal.as_str()))
+}
+
+fn requires_one(text: &str, any: &[String]) -> bool {
+    any.is_empty() || any.iter().any(|literal| text.contains(literal.as_str()))
+}
+
+fn accepts_path(rule: &ParsedRule, path: &str) -> bool {
+    let branches = rule.path_branches();
+    branches.is_empty()
+        || branches
+            .iter()
+            .any(|branch| branch.iter().all(|regex| regex.is_match(path)))
+}
+
+fn single_file_outcome(
+    compiled: &CompiledRule,
+    task: &Task<'_>,
+    engine: &crate::engine::Compiled,
+    sources: &Sources,
+) -> Result<EngineOutcome, GritlintError> {
+    let rule = compiled.rule();
+    let literals = rule.text_literals();
+    let any = rule.text_any();
+    let (accepted, rejected): (Vec<&SelectedFile>, Vec<&SelectedFile>) =
+        task.files().iter().partition(|file| {
+            accepts_path(rule, file.path().as_str())
+                && sources
+                    .text(file.path())
+                    .is_none_or(|text| requires_all(text, literals) && requires_one(text, any))
+        });
+    let kept: Vec<SelectedFile> = accepted.into_iter().cloned().collect();
+    let refused: Vec<EngineDiagnostic> = rejected
+        .into_iter()
+        .map(|file| {
+            read_input(file, sources)
+                .map(|input| parse_diagnostics(rule.language().engine(), &input))
+        })
+        .collect::<Result<Vec<Vec<EngineDiagnostic>>, GritlintError>>()?
+        .into_iter()
+        .flatten()
+        .collect();
+    let mut outcome = engine.execute(execution_files(task, &kept, sources)?.into_files());
+    outcome.diagnostics.extend(refused);
+    Ok(outcome)
+}
+
+fn directory_skipped(rule: &CompiledRule, directory: &DirectoryBatch) -> bool {
+    let parts = rule.rule().multifile_parts();
+    !parts.is_empty()
+        && parts.iter().any(|part| {
+            !part.is_empty()
+                && !directory.files().iter().any(|file| {
+                    part.iter()
+                        .all(|regex| regex.is_match(file.path().as_str()))
+                })
+        })
+}
+
+fn skipped_directory(
+    rule: &CompiledRule,
+    task: &Task<'_>,
+    directory: &DirectoryBatch,
+    sources: &Sources,
+) -> Result<TaskRun<'static>, GritlintError> {
+    let diagnostics: Vec<EngineDiagnostic> = directory
+        .files()
+        .iter()
+        .filter(|file| task.reads(file))
+        .map(|file| {
+            read_input(file, sources)
+                .map(|input| parse_diagnostics(rule.rule().language().engine(), &input))
+        })
+        .collect::<Result<Vec<Vec<EngineDiagnostic>>, GritlintError>>()?
+        .into_iter()
+        .flatten()
+        .collect();
+    Ok(TaskRun {
+        findings: Vec::new(),
+        unlocated: None,
+        diagnostics,
+    })
 }
 
 #[must_use]
@@ -437,7 +533,16 @@ fn run_task<'a>(task: &Task<'a>, sources: &Sources) -> Result<TaskRun<'a>, Gritl
             diagnostics: Vec::new(),
         });
     };
-    let outcome = engine.execute(execution(task, sources)?.into_files());
+    if let Task::Directory { directory, .. } = task
+        && directory_skipped(compiled, directory)
+    {
+        return skipped_directory(compiled, task, directory, sources);
+    }
+    let outcome = if matches!(task, Task::Single { .. }) {
+        single_file_outcome(compiled, task, engine, sources)?
+    } else {
+        engine.execute(execution(task, sources)?.into_files())
+    };
     match task {
         Task::Single { .. } => Ok(TaskRun {
             findings: outcome

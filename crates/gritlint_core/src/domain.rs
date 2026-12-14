@@ -551,8 +551,12 @@ pub struct ParsedRule {
     message: String,
     body: String,
     path: SourcePath,
-    language: Language,
     targets: Vec<Regex>,
+    path_branches: Vec<Vec<Regex>>,
+    multifile_parts: Vec<Vec<Regex>>,
+    text_literals: Vec<String>,
+    text_any: Vec<String>,
+    language: Language,
     params: BTreeMap<ParamName, String>,
     guidance: Arc<Guidance>,
     locate: Option<String>,
@@ -569,6 +573,10 @@ impl ParsedRule {
         path: SourcePath,
         language: Language,
         targets: Vec<Regex>,
+        path_branches: Vec<Vec<Regex>>,
+        multifile_parts: Vec<Vec<Regex>>,
+        text_literals: Vec<String>,
+        text_any: Vec<String>,
         guidance: Guidance,
         locate: Option<String>,
     ) -> Self {
@@ -580,6 +588,10 @@ impl ParsedRule {
             path,
             language,
             targets,
+            path_branches,
+            multifile_parts,
+            text_literals,
+            text_any,
             params: BTreeMap::new(),
             guidance: Arc::new(guidance),
             locate,
@@ -620,6 +632,26 @@ impl ParsedRule {
     #[must_use]
     pub fn targets(&self) -> &[Regex] {
         &self.targets
+    }
+
+    #[must_use]
+    pub fn path_branches(&self) -> &[Vec<Regex>] {
+        &self.path_branches
+    }
+
+    #[must_use]
+    pub fn multifile_parts(&self) -> &[Vec<Regex>] {
+        &self.multifile_parts
+    }
+
+    #[must_use]
+    pub fn text_literals(&self) -> &[String] {
+        &self.text_literals
+    }
+
+    #[must_use]
+    pub fn text_any(&self) -> &[String] {
+        &self.text_any
     }
 
     #[must_use]
