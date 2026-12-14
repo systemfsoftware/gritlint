@@ -8,9 +8,9 @@ findings, 4,218-byte JSON report). Branch: `optimize/gritlint-speed`.
 
 | Metric | Baseline | Final | Change | Target |
 |---|---|---|---|---|
-| CPU seconds (median of 3, paired) | 298.6 | 225.2 | -24.6% | - |
-| Wall seconds (same pairs) | not comparable this window | not comparable this window | host load pushed the baseline to 218 s | 10 s, not demonstrated |
-| JSON output | sha `0711a3f1` | sha `0711a3f1` | byte-identical | required |
+| CPU seconds (median of 3, paired) | 299.0 | 228.1 | -23.7% | - |
+| Wall seconds (same pairs) | 69.5 | 96.4 | not comparable this window: the candidate binary was cold in the page cache | 10 s, not demonstrated |
+| JSON output | sha `0e0f2469` | sha `0e0f2469` | byte-identical | required |
 
 Both binaries ran back-to-back in one window on the same corpus with
 byte-identical JSON. CPU does not depend on how loaded the host is; wall time
@@ -108,7 +108,7 @@ A file the derivation decides cannot match was skipped before the engine
 parsed it, so a malformed file that no remaining rule read stopped refusing the
 run. Every skipped file is now parsed for its refusal, which costs the parse the
 filter used to avoid: CPU over the pre-derivation binary falls from about 87% to
-24.6% on the measured corpus. The remaining lever is one parse pass per
+23.7% on the measured corpus. The remaining lever is one parse pass per
 language shared across every rule of that language, which is the next experiment
 and not part of this change.
 
