@@ -1512,6 +1512,14 @@ fn operand_end(chars: &[char], from: usize) -> usize {
     let mut depth = 0_i32;
     let mut index = from;
     while index < chars.len() {
+        if chars.get(index) == Some(&'/') && chars.get(index + 1) == Some(&'/') {
+            index = line_end(chars, index);
+            continue;
+        }
+        if let Some(end) = block_comment_end(chars, index) {
+            index = end;
+            continue;
+        }
         match chars.get(index) {
             Some('`' | '"') => {
                 let Some((quote, start)) = string_start(chars, index) else {
@@ -1571,7 +1579,13 @@ fn file_first_parameters(chars: &[char]) -> Vec<String> {
         if word_at(chars, index, "file") {
             let open = skip_trivia(chars, index + "file".len());
             if chars.get(open) == Some(&'(') {
-                let at = skip_trivia(chars, open + 1);
+                let mut at = skip_trivia(chars, open + 1);
+                if word_at(chars, at, "name") {
+                    let after_name = skip_trivia(chars, at + "name".len());
+                    if chars.get(after_name) == Some(&'=') {
+                        at = skip_trivia(chars, after_name + 1);
+                    }
+                }
                 if let Some((name, _)) = metavariable_at(chars, at)
                     && !found.contains(&name)
                 {
@@ -1597,8 +1611,15 @@ fn alternative_spans(chars: &[char]) -> Vec<(usize, usize)> {
             index = end;
             continue;
         }
-        if word_at(chars, index, "or") {
-            let open = skip_trivia(chars, index + "or".len());
+        let keyword = if word_at(chars, index, "or") {
+            Some("or")
+        } else if word_at(chars, index, "any") {
+            Some("any")
+        } else {
+            None
+        };
+        if let Some(keyword) = keyword {
+            let open = skip_trivia(chars, index + keyword.len());
             if chars.get(open) == Some(&'{')
                 && let Some(close) = matching_delimiter(chars, open, '{', '}')
             {
@@ -1627,10 +1648,7 @@ fn path_subject(chars: &[char], index: usize, path_variables: &[String]) -> bool
         }
         start -= 1;
     }
-    let mut at = start;
-    while chars.get(at).is_some_and(|c| c.is_whitespace()) {
-        at += 1;
-    }
+    let at = skip_trivia(chars, start);
     let rest: String = chars.get(at..).unwrap_or(&[]).iter().collect();
     ["$filename", "$name"]
         .iter()
@@ -1754,8 +1772,9 @@ fn is_regex_capture(chars: &[char], index: usize) -> bool {
 }
 
 fn next_is_assignment(chars: &[char], next: usize) -> bool {
-    let after = skip_whitespace(chars, next);
+    let after = skip_trivia(chars, next);
     chars.get(after) == Some(&'=')
+        || (chars.get(after) == Some(&'+') && chars.get(after + 1) == Some(&'='))
 }
 
 fn field_binding_at(chars: &[char], index: usize) -> Option<(String, usize)> {
@@ -2654,6 +2673,38 @@ mod filename_path_tests {
     fn an_as_binding_inside_a_snippet_is_not_body_text() {
         let body =
             "x() where { $program <: contains `debug($x) as $level`, $level <: r\"verbose_mode\" }";
+        assert_eq!(text_any_literals(body), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_comment_inside_a_negation_does_not_end_it() {
+        let line = "x() where { $program <: not // skip debug, for now\n contains `debug($level)`, $level <: r\"verbose_mode\" }";
+        assert_eq!(text_any_literals(line), Vec::<String>::new());
+        let block = "x() where { $program <: not /* don't, skip */ contains `debug($level)`, $level <: r\"verbose_mode\" }";
+        assert_eq!(text_any_literals(block), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_comment_before_a_path_subject_still_marks_it() {
+        let body = "x() where { // the path\n $filename <: contains `dirName($captured)`, $captured <: r\"verbose_mode\" }";
+        assert_eq!(text_any_literals(body), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_named_file_parameter_is_still_a_path() {
+        let body = "file(name = $path, body = $body) where { $path <: contains `dirName($captured)`, $captured <: r\"verbose_mode\" }";
+        assert_eq!(text_any_literals(body), Vec::<String>::new());
+    }
+
+    #[test]
+    fn an_any_branch_binds_no_metavariable() {
+        let body = "x() where { $program <: contains any { `debug($level)`, `trace($other)` }, $level <: r\"verbose_mode\" }";
+        assert_eq!(text_any_literals(body), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_concatenated_metavariable_is_not_body_text() {
+        let body = "x() where { $program <: contains `debug($level)`, $level += \"_mode\", $level <: r\"verbose_mode\" }";
         assert_eq!(text_any_literals(body), Vec::<String>::new());
     }
 
