@@ -1592,8 +1592,7 @@ fn file_first_parameters(chars: &[char]) -> Vec<String> {
             if chars.get(open) == Some(&'(')
                 && let Some(close) = matching_delimiter(chars, open, '(', ')')
             {
-                let arguments: String =
-                    chars.get(open + 1..close).unwrap_or(&[]).iter().collect();
+                let arguments: String = chars.get(open + 1..close).unwrap_or(&[]).iter().collect();
                 for (position, argument) in split_top_commas(&arguments)
                     .unwrap_or_default()
                     .into_iter()
