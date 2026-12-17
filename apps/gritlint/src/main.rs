@@ -196,7 +196,7 @@ fn check(args: &CheckArgs) -> Result<ExitCode, GritlintError> {
 }
 
 fn test(args: &TestArgs) -> Result<ExitCode, GritlintError> {
-    let tree = shell::read_tree(&args.dir)?;
+    let tree = shell::read_fixture_tree(&args.dir)?;
     let layout = decode::fixture_layout(&tree)?;
     let outcome = decide::run_fixtures(&layout)?;
     emit(&encode::render_fixtures(&outcome))?;
