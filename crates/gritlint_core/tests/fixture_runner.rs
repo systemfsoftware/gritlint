@@ -57,7 +57,7 @@ fn write_pack(base: &Path, name: &str, required: &[&str], rule_file: &str, rule_
 }
 
 fn run_fixtures(dir: &Path) -> Result<FixtureOutcome, GritlintError> {
-    let tree = shell::read_tree(dir)?;
+    let tree = shell::read_fixture_tree(dir)?;
     let layout = decode::fixture_layout(&tree)?;
     decide::run_fixtures(&layout)
 }
@@ -305,6 +305,38 @@ fn a_case_ignores_node_modules_and_dot_directories() {
     let outcome = run_fixtures(temp.path()).expect("run the fixtures");
 
     assert!(outcome.passed(), "{outcome:#?}");
+}
+
+#[test]
+fn a_root_reads_no_file_outside_its_rules_and_fixtures() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    write(temp.path(), "no-console.grit", NO_CONSOLE);
+    write(
+        temp.path(),
+        "fixtures/no-console/bad/basic/package.json",
+        "{\"console\": \"debug\"}",
+    );
+    write(
+        temp.path(),
+        "fixtures/no-console/bad/basic/expected-locations.txt",
+        "local/no-console package.json:1:2-1:20\n",
+    );
+    write(
+        temp.path(),
+        "fixtures/no-console/good/basic/package.json",
+        "{\"name\": \"app\"}",
+    );
+    let not_utf8: &[u8] = &[0x00, 0x61, 0x73, 0x6d, 0xff, 0xfe];
+    for path in ["logo.png", "node_modules/dep/dep.wasm", "src/deep/blob.bin"] {
+        let target = temp.path().join(path);
+        fs::create_dir_all(target.parent().expect("a parent")).expect("create the parent");
+        fs::write(target, not_utf8).expect("write the file");
+    }
+
+    let outcome = run_fixtures(temp.path()).expect("run the fixtures");
+
+    assert!(outcome.passed(), "{outcome:#?}");
+    assert_eq!(outcome.results().len(), 2, "{outcome:#?}");
 }
 
 #[test]

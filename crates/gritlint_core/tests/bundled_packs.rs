@@ -114,7 +114,7 @@ fn every_bundled_pack_decodes_into_its_committed_rule_files() {
 #[test]
 fn every_bundled_case_passes() {
     let packs = packs_dir();
-    let tree = shell::read_tree(&packs).expect("read the bundled packs");
+    let tree = shell::read_fixture_tree(&packs).expect("read the bundled packs");
     let layout = decode::fixture_layout(&tree).expect("lay out the bundled fixtures");
     let outcome = decide::run_fixtures(&layout).expect("run the bundled fixtures");
 

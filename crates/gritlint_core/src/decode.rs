@@ -15,8 +15,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-const MANIFEST: &str = "pack.json";
-const RULES_DIR: &str = "rules";
+pub(crate) const MANIFEST: &str = "pack.json";
+pub(crate) const RULES_DIR: &str = "rules";
+pub(crate) const FIXTURES_DIR: &str = "fixtures";
 const EXPECTED_LOCATIONS: &str = "expected-locations.txt";
 
 static FILE_ARGUMENT: LazyLock<Option<Regex>> =
@@ -555,7 +556,7 @@ fn consumer_layout(tree: &RawTree, root: &Path) -> Result<FixtureLayout, Gritlin
         rules: rules
             .iter()
             .map(|rule| {
-                let fixture = root.join("fixtures").join(rule.name().as_str());
+                let fixture = root.join(FIXTURES_DIR).join(rule.name().as_str());
                 fixture_rule(tree, rule, &fixture)
             })
             .collect::<Result<Vec<_>, _>>()?,
@@ -581,7 +582,7 @@ fn pack_layout(tree: &RawTree, directory: &Path) -> Result<FixtureUnit, Gritlint
         rules: rules
             .iter()
             .map(|rule| {
-                let fixture = directory.join("fixtures").join(rule.name().as_str());
+                let fixture = directory.join(FIXTURES_DIR).join(rule.name().as_str());
                 fixture_rule(tree, rule, &fixture)
             })
             .collect::<Result<Vec<_>, _>>()?,
