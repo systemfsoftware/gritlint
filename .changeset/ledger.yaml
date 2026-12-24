@@ -1,0 +1,5 @@
+"@systemfsoftware/gritlint@0.7.1":
+  dir: npm/gritlint
+  intents:
+    - pnpm-versioning
+    - test-reads-only-fixture-layout
