@@ -82,6 +82,7 @@
             inherit pkgs;
             src = workspaceSrc;
             pname = "gritlint";
+            members = [ "@systemfsoftware/gritlint" ];
             files."npm/gritlint/bin" = gritlint-binaries;
           };
           # The library names a member's tarball after the package, which here

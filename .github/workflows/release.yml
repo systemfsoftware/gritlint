@@ -2,7 +2,7 @@ name: Release
 
 on:
   push:
-    branches: [main]
+    branches: [main, beta]
 
 concurrency:
   group: release-${{ github.ref }}
@@ -15,7 +15,7 @@ permissions:
 jobs:
   release:
     name: release · shared tooling
-    uses: systemfsoftware/pnpm-release-management/.github/workflows/release.yml@e057ec8c144ec2115d4ceda6d19892baf4157f6a
+    uses: systemfsoftware/pnpm-release-management/.github/workflows/release.yml@3bd806e15cc3a07519102614c4e90a144c3c400e
     with:
       ci-workflow: ci.yml
     permissions:
