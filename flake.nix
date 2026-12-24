@@ -9,7 +9,7 @@
     };
     crane.url = "github:ipetkov/crane/v0.24.0";
     pnpm-release-management = {
-      url = "github:systemfsoftware/pnpm-release-management/3da32f4fa6f01af0a9a0cdab5cc8eb5d134b2de3";
+      url = "github:systemfsoftware/pnpm-release-management/3bd806e15cc3a07519102614c4e90a144c3c400e";
       inputs.nixpkgs.follows = "nixpkgs";
     };
     tool-sandbox = {
@@ -82,6 +82,7 @@
             inherit pkgs;
             src = workspaceSrc;
             pname = "gritlint";
+            members = [ "@systemfsoftware/gritlint" ];
             files."npm/gritlint/bin" = gritlint-binaries;
           };
           # The library names a member's tarball after the package, which here
