@@ -23,21 +23,6 @@ queue_rules:
     merge_conditions:
       - check-success = Nix · x86_64-linux
 
-  - name: beta-sync
-    merge_method: merge
-    batch_size: 1
-    queue_conditions:
-      - base = beta
-      - head = changeset-release/sync-beta
-      - or:
-          - check-success = harness / review-gate
-          - approved-reviews-by = ryanleecode
-      - check-success = Nix · x86_64-linux
-    merge_conditions:
-      - check-success = Nix · x86_64-linux
-      - check-success = Nix · aarch64-linux
-      - check-success = Tarball and binaries match across systems
-
   - name: default
     # Checked on the PR itself before it enters the queue.
     queue_conditions:
