@@ -45,6 +45,7 @@ queue_rules:
       - or:
           - check-success = changeset · shared tooling / a publishable-package change needs an intent
           - check-skipped = changeset · shared tooling / a publishable-package change needs an intent
+          - head ~= ^changeset-release/
     # Checked on Mergify's queue draft PR (mergify/merge-queue/*), i.e. CI on the PR rebased with main and any batch.
     merge_conditions:
       - check-success = Nix · x86_64-linux
