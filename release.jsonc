@@ -4,19 +4,14 @@
   // workflows.
   "base": "main",
   "branch": "changeset-release/main",
+  // pnpm plans and writes versions. A push to `beta` releases prereleases.
   "versioning": {
-    // The launcher package versions from the `.changeset/` intents that name
-    // it, and the Rust workspace follows it: the `cargo` surface rewrites
-    // `[workspace.package]` in Cargo.toml and the workspace members in
-    // Cargo.lock, and the flake reads the version from Cargo.toml.
-    //
-    // The root package.json keeps a `version` although it is private and never
-    // released: `version-management bump` decodes it under every strategy.
-    "strategy": "changesets",
     "surfaces": [
-      { "kind": "cargo", "path": "Cargo.toml", "package": "@systemfsoftware/gritlint" },
+      {"kind": "cargo", "path": "Cargo.toml", "package": "@systemfsoftware/gritlint"},
     ],
   },
+  // Released with tags and GitHub Releases, never published to npm.
+  "privatePackages": ["@systemfsoftware/gritlint"],
   // An intent is required when a PR changes files of the published package.
   // A change confined to crates/, apps/ or packs/ is caught by ci.yml's
   // `changeset-intent` job instead, since turbo is not a tool this repository
