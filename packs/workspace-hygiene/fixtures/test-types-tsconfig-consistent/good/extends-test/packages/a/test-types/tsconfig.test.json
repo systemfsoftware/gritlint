@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json.schemastore.org/tsconfig",
+  "extends": "../tsconfig.test.json",
+  "compilerOptions": {
+    "composite": false,
+    "declaration": false,
+    "declarationMap": false,
+    "emitDeclarationOnly": false,
+    "noEmit": true,
+    "incremental": true,
+    "rootDir": "..",
+    "types": ["node"],
+    "tsBuildInfoFile": "../node_modules/.cache/tsconfig.test-types.tsbuildinfo"
+  },
+  "include": [".", "extra.d.ts"]
+}

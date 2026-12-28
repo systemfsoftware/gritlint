@@ -1,0 +1,1 @@
+{"name":"a","scripts":{"walk":"COMMIT=$(git rev-parse HEAD) vitest run"}}

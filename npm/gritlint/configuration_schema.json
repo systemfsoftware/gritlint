@@ -22,6 +22,12 @@
           "required": [],
           "additionalProperties": false
         },
+        "docs-layout": {
+          "type": "object",
+          "properties": {},
+          "required": [],
+          "additionalProperties": false
+        },
         "github-dir": {
           "type": "object",
           "properties": {},
@@ -81,6 +87,12 @@
           "additionalProperties": false
         },
         "typecheck-build-mode": {
+          "type": "object",
+          "properties": {},
+          "required": [],
+          "additionalProperties": false
+        },
+        "workspace-hygiene": {
           "type": "object",
           "properties": {},
           "required": [],

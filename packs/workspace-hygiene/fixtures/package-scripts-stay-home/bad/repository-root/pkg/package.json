@@ -1,0 +1,1 @@
+{"name":"a","scripts":{"deploy:check":"node check.ts --worktree \"$(git rev-parse --show-toplevel)\""}}

@@ -1,0 +1,1 @@
+workspace-hygiene/package-scripts-stay-home pkg/package.json
