@@ -3,3 +3,8 @@
   intents:
     - pnpm-versioning
     - test-reads-only-fixture-layout
+"@systemfsoftware/gritlint@0.8.0":
+  dir: npm/gritlint
+  intents:
+    - composable-workspace-packs
+    - docs-layout-pack
