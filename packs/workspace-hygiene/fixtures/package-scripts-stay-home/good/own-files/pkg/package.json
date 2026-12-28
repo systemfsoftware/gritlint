@@ -1,0 +1,1 @@
+{"name":"a","scripts":{"codegen":"bun ./scripts/write.ts && check-stacks evals/app.run.ts@staging"}}

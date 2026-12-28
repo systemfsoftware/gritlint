@@ -91,6 +91,12 @@
           "properties": {},
           "required": [],
           "additionalProperties": false
+        },
+        "workspace-hygiene": {
+          "type": "object",
+          "properties": {},
+          "required": [],
+          "additionalProperties": false
         }
       },
       "additionalProperties": false,

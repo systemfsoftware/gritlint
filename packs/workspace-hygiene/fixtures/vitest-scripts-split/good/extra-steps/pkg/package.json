@@ -1,0 +1,1 @@
+{ "name": "a", "scripts": { "test": "vitest run --project test --passWithNoTests && bun scripts/contract-freeze.ts", "test:integration": "BUILD_COMMIT=${BUILD_COMMIT:-x} vitest run --project integration --passWithNoTests --project browser" } }

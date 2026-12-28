@@ -1,0 +1,1 @@
+workspace-hygiene/test-types-solution-file packages/a/test-types/tsconfig.json

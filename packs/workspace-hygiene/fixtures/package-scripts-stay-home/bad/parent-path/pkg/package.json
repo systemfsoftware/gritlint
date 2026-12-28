@@ -1,0 +1,1 @@
+{"name":"a","scripts":{"codegen":"bun --conditions=@acme/source ../../other/scripts/write-source-names.ts"}}

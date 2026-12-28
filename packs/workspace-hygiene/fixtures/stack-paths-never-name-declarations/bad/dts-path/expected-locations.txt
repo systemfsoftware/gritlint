@@ -1,0 +1,1 @@
+workspace-hygiene/stack-paths-never-name-declarations stacks/widget/tsconfig.json
