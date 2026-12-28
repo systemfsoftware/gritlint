@@ -1,0 +1,1 @@
+application-tsconfig/application-paths-never-name-declarations services/widget/tsconfig.json
