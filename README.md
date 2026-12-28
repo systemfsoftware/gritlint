@@ -41,7 +41,10 @@ These packs ship with the CLI:
 | `npm-provenance` | Public npm packages publish with trusted publishing (OIDC) and provenance. |
 | `github-dir` | Every file under `.github/` is YAML; scripts and other files live elsewhere. |
 | `docs-layout` | Files under `docs/` live in six known folders, named and nested by each folder's convention. |
-| `workspace-hygiene` | Package scripts stay in their package, Vitest scripts split unit from integration, and stack and type-test tsconfigs keep one shape. |
+| `package-scripts` | A package's scripts run only its own files. |
+| `vitest-scripts` | Vitest scripts split unit from integration tests; a package in one of your application folders has both. |
+| `application-tsconfig` | A tsconfig in one of your application folders never points `paths` at a declaration file. |
+| `test-types` | The tsconfigs in a `test-types/` folder keep one shape. |
 
 Each pack's README lists its rules and its parameters.
 

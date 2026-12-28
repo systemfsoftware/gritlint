@@ -1,0 +1,1 @@
+vitest-scripts/vitest-scripts-split services/pkg/package.json
