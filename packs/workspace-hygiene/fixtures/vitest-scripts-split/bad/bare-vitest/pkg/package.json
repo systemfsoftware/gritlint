@@ -1,0 +1,1 @@
+{ "name": "a", "scripts": { "test": "vitest run", "test:integration": "vitest run --project integration --passWithNoTests" } }

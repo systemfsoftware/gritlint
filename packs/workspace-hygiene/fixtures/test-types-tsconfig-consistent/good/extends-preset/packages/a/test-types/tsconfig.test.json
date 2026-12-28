@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json.schemastore.org/tsconfig",
+  "extends": "@acme/tsconfig/bundler/dom",
+  "compilerOptions": {
+    "composite": false,
+    "declaration": false,
+    "declarationMap": false,
+    "emitDeclarationOnly": false,
+    "noEmit": true,
+    "incremental": true,
+    "tsBuildInfoFile": "../node_modules/.cache/tsconfig.test-types.tsbuildinfo",
+    "jsx": "react-jsx",
+    "types": ["vite/client"],
+    "paths": {
+      "@acme/kit": ["../node_modules/@acme/kit/src/mod.ts"]
+    }
+  },
+  "include": ["."]
+}

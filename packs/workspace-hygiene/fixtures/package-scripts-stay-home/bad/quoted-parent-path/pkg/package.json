@@ -1,0 +1,1 @@
+{"name":"a","scripts":{"build":"cp \"../other/dist/index.mjs\" dist"}}

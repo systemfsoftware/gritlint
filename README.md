@@ -40,6 +40,8 @@ These packs ship with the CLI:
 | `ts-extensions` | No tsconfig option allows a `.ts` extension in an import; with both off, `tsc` rejects a `.ts`, `.tsx`, `.mts` or `.cts` specifier in an `import`, `export ... from` or `import()` (TS5097). |
 | `npm-provenance` | Public npm packages publish with trusted publishing (OIDC) and provenance. |
 | `github-dir` | Every file under `.github/` is YAML; scripts and other files live elsewhere. |
+| `docs-layout` | Files under `docs/` live in six known folders, named and nested by each folder's convention. |
+| `workspace-hygiene` | Package scripts stay in their package, Vitest scripts split unit from integration, and stack and type-test tsconfigs keep one shape. |
 
 Each pack's README lists its rules and its parameters.
 

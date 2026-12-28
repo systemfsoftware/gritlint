@@ -1,0 +1,1 @@
+{"name":"a","dependencies":{"b":"link:../b"},"scripts":{"build":"tsdown"}}
