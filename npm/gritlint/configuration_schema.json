@@ -22,6 +22,12 @@
           "required": [],
           "additionalProperties": false
         },
+        "docs-layout": {
+          "type": "object",
+          "properties": {},
+          "required": [],
+          "additionalProperties": false
+        },
         "github-dir": {
           "type": "object",
           "properties": {},
