@@ -11,6 +11,10 @@ configs local to the package they belong to.
 | `test-types-solution-file` | A `test-types/tsconfig.json` that is not a single reference to `./tsconfig.test.json`. |
 | `test-types-tsconfig-consistent` | A `test-types/tsconfig.test.json` whose compiler options, extends or include differ from the shared shape. |
 
+`vitest-scripts-split` and `stack-paths-never-name-declarations` judge files
+under a fixed `stacks/` folder. A repository with no `stacks/` folder has
+nothing for those two rules to check.
+
 ## Parameters
 
 None. Enable the pack with `{}`.
