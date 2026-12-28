@@ -60,14 +60,8 @@
         },
         "package-scripts": {
           "type": "object",
-          "properties": {
-            "applications": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "applications"
-          ],
+          "properties": {},
+          "required": [],
           "additionalProperties": false
         },
         "source-resolution": {
@@ -120,6 +114,18 @@
           "type": "object",
           "properties": {},
           "required": [],
+          "additionalProperties": false
+        },
+        "vitest-scripts": {
+          "type": "object",
+          "properties": {
+            "applications": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "applications"
+          ],
           "additionalProperties": false
         }
       },
