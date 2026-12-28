@@ -1,1 +1,0 @@
-workspace-hygiene/vitest-scripts-split pkg/package.json

@@ -26,7 +26,7 @@ Gritlint resolves `rules` entries as filesystem paths relative to the configurat
 
 **What would have caught it:** trace where a rule id gets its namespace and where parameters are parsed before choosing a distribution model. `enabled_packs` maps configured pack names to `requiredParams`; rules loaded through `rules` skip both. `GritlintConfig::schema_for_packs` builds schema entries only from embedded packs, and the configuration-schema test compares the committed schema against that output, so a rule set shipped only as loose files has no schema entry and cannot satisfy the bundled-pack contract.
 
-Put general conventions in a new or existing bundled pack: a pack directory with `pack.json`, rule files, a good and a bad fixture for each rule, a README, a listing in the pack table, a changeset and the regenerated configuration schema. Release is one gritlint version, not a separately versioned rules package.
+Put general conventions in a new or existing bundled pack: a pack directory with `pack.json`, rule files, a good and a bad fixture for each rule, a README, a listing in the pack table, a changeset and the regenerated configuration schema. Give each pack one job, and pass a repository-specific folder set as a required parameter rather than baking it in; split the pack when only one rule needs it instead of making the parameter optional. Release is one gritlint version, not a separately versioned rules package.
 
 ## Why This Matters
 

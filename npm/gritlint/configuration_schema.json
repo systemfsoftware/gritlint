@@ -16,6 +16,18 @@
       "description": "Bundled packs to enable, each mapped to its parameters. A pack that is not listed never runs.",
       "type": "object",
       "properties": {
+        "application-tsconfig": {
+          "type": "object",
+          "properties": {
+            "applications": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "applications"
+          ],
+          "additionalProperties": false
+        },
         "cell-architecture": {
           "type": "object",
           "properties": {},
@@ -43,6 +55,18 @@
           },
           "required": [
             "repositoryUrl"
+          ],
+          "additionalProperties": false
+        },
+        "package-scripts": {
+          "type": "object",
+          "properties": {
+            "applications": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "applications"
           ],
           "additionalProperties": false
         },
@@ -74,6 +98,12 @@
           ],
           "additionalProperties": false
         },
+        "test-types": {
+          "type": "object",
+          "properties": {},
+          "required": [],
+          "additionalProperties": false
+        },
         "ts-extensions": {
           "type": "object",
           "properties": {},
@@ -87,12 +117,6 @@
           "additionalProperties": false
         },
         "typecheck-build-mode": {
-          "type": "object",
-          "properties": {},
-          "required": [],
-          "additionalProperties": false
-        },
-        "workspace-hygiene": {
           "type": "object",
           "properties": {},
           "required": [],

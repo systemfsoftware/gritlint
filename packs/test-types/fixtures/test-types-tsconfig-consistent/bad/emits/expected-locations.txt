@@ -1,0 +1,1 @@
+test-types/test-types-tsconfig-consistent packages/a/test-types/tsconfig.test.json
