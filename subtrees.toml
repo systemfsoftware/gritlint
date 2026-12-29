@@ -1,5 +1,6 @@
 [[repos]]
 name = "constitution"
+worktree_checkout = true
 url = "https://github.com/systemfsoftware/constitution"
 description = "Shared engineering constitution: pure-core / imperative-shell design law"
 branch = "main"
